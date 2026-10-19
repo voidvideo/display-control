@@ -1,16 +1,13 @@
 # display-control
 
-A Rust display-control library, beginning with JVC D-ILA power control
-over TCP. Includes a CLI and async Python bindings. LGPL-3.0-or-later.
+A Rust display-control library with a JVC D-ILA backend, CLI and async Python
+bindings. LGPL-3.0-or-later.
 
-The backend implements the documented PJREQ/PJACK protocol, shared across
-JVC D-ILA generations. It does not select or restrict devices by model name.
-Password-authenticated protocol support is not implemented yet.
-
-The first backend implements fresh power queries and explicit on/standby
-requests. It has passed simulated-projector tests; hardware validation remains
-outstanding. Discovery, serial transport, picture modes, and other brands remain
-planned. `backends` lists implementation metadata, not discovered devices.
+JVC supports catalog-selected picture and installation settings, power, TCP,
+RS-232, SDDP discovery, and binary gamma/alignment transfers. See the
+[coverage and evidence reference](docs/jvc-controls.md) for exact limits.
+Validation uses simulated peers and Unix pseudoterminals; physical-projector and
+Windows execution remain outstanding. Other brands remain planned.
 
 <!-- Brief: Developers integrating the first backend need runnable entry points
 and precise outcome/lifecycle semantics. Goal: use the implemented JVC API.
@@ -125,7 +122,7 @@ firmware revision. Unknown identities remain unknown; common power commands
 still use their documented framing. The implemented capability distinction is
 power value `3`: the documented 2024/2025 families interpret it as warming; the
 2015 catalog reserves it, and unknown catalogs report it as an unknown value.
-The broader command/capability catalog remains future work.
+The [command catalog reference](docs/jvc-controls.md) describes the implemented settings and remaining gaps.
 
 Each query or setter opens a fresh TCP connection, authenticates, reads its ACK
 and response, and closes. Commands reuse the acquired information; they do not
@@ -140,16 +137,69 @@ in Rust; authentication and command transmission retain their five-second upper
 bounds. Open performs several transactions, so this is not a total-open timeout.
 
 ECO Mode must be Off for standby LAN control on equipment with that setting.
-The [JVC protocol notes](docs/jvc-backend.md) link the vendor evidence. The current
-transport still implements plain `PJREQ`; password authentication and network
-discovery are not implemented by this change.
+The [JVC protocol notes](docs/jvc-backend.md) link the vendor evidence. Select plain or SHA-256 authentication explicitly. Discovery is a separate operation and never opens a control handle.
+
+## Settings, serial and discovery
+
+List the acquired catalog before selecting a setting:
+
+```python
+projector = await JvcProjector.open("projector.local:20554")
+print(await projector.commands())
+print(await projector.query_setting("picture_mode"))
+receipt = await projector.set_setting("picture_mode", "cinema")
+print(receipt)  # {"evidence": "acknowledged"}
+await projector.close()
+```
+
+Rust uses `query_setting("picture_mode").await?` and
+`set_setting("picture_mode", jvc::SettingValue::Choice("cinema".into())).await?`.
+Numeric values use `SettingValue::Number(-2)` in Rust and an integer in Python.
+Choice strings and numeric values are validated before sending the command.
+
+For SHA-256 authentication, Python accepts `open(address, password=password)`;
+Rust accepts `open_authenticated(endpoint, Authentication::sha256(password)?,
+Duration::from_secs(5)).await?`. The CLI reads the password from a file with
+`--password-file path`; one final line ending is removed. Authentication is
+selected before information acquisition, never inferred from an identity query.
+
+Enable the Rust `serial` feature for `JvcProjector::open_serial("COM3",
+Duration::from_secs(5)).await?`. Python exposes `await JvcProjector.open_serial("COM3")`.
+The CLI and Python packages include serial support. Serial settings are fixed to
+JVC's documented 19200/8N1/no-flow-control contract.
+
+```sh
+# Select your actual endpoint; these commands are examples, not automatic probes.
+display-control jvc --address projector.local:20554 commands
+display-control jvc --address projector.local:20554 get picture_mode
+display-control jvc --address projector.local:20554 set picture_mode cinema
+display-control jvc --address projector.local:20554 set-number contrast 10
+display-control jvc --serial COM3 info
+display-control serial-ports
+display-control discover --local-address 192.168.1.10 --seconds 3
+```
+
+Python exports `serial_ports()` and
+`await discover_jvc("192.168.1.10", seconds=3)`. Rust exports
+`jvc::serial::serial_ports()` and
+`jvc::discovery::discover(local_ipv4, window).await?`. Select a local interface
+address for discovery. Enable Control4 on equipment requiring that setting.
+The report contains candidates and rejected-packet diagnostics; advertisements
+do not prove control support. The SDDP source port is not the TCP control port.
+
+Calibration APIs are `query_gamma`/`set_gamma` and
+`query_alignment`/`set_alignment`. CLI commands are `gamma-get`, `gamma-set`,
+`alignment-get`, and `alignment-set`; setters read JSON arrays from a file.
+See [calibration semantics](docs/jvc-controls.md#calibration-transfers) before
+writing: these operations affect calibration storage and do not select a gamma
+bank or create reserved alignment bytes for the caller.
 
 ## Validate a contribution
 
 ```sh
 cargo fmt --all --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --all-features --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo check -p display-control --no-default-features --locked
 cargo doc --workspace --no-deps --locked
 .venv/bin/python -m unittest discover -s python/tests

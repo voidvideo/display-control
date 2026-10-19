@@ -57,8 +57,8 @@ also map `MD` responses to groups of devices, not one test projector.
 
 ## How the library should represent this
 
-This is the mapping from the evidence. Identity acquisition and the initial
-power-state distinction are implemented; the full command catalog is not:
+This is the mapping from the evidence. Identity acquisition and catalog-selected controls are implemented; the catalog
+is still incomplete. See [current coverage](jvc-controls.md).
 
 - Keep one JVC backend and common framing/transport code. Do not require a retail
   model name just to send shared commands.
@@ -88,15 +88,15 @@ The library implements the plain `PJREQ` handshake and common power frames.
 by the returned display handle, refreshed only explicitly or by opening a new
 handle. Unknown identity remains explicit. Firmware while off is marked deferred.
 
-The initial catalog mapping recognizes the documented XHP1/2/3, D8A1/2, and
-B8A1/2 identity payloads. It distinguishes reserved power value `3` in the older
+The catalog mapping recognizes XHP1/2/3, A2B1/2/3 and B2A aliases, B5A1/2/3,
+B5B1, D8A1/2, and B8A1/2 identity payloads. It distinguishes reserved power value `3` in the older
 catalog from the power-on sequence in the newer catalogs. This mapping is source
 provenance for that semantic rule, not automatic selection of every feature in
 the latest firmware. Other identities still use common power frames and retain
 unknown support for the ambiguous value.
 
-The per-command socket lifecycle remains unchanged. No persistent connection or
-password-authenticated transport was introduced with identity acquisition.
+The per-command socket lifecycle remains unchanged. The expanded backend adds
+explicit SHA-256 authentication and RS-232 without retaining idle TCP sockets.
 
 Firmware parsing follows the general `@` response framing and the pinned Python
 protocol implementation; it does not accept the ACK-with-data form illustrated

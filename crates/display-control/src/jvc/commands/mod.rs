@@ -84,6 +84,20 @@ impl CommandDescriptor {
     }
 }
 impl JvcProjector {
+    /// Pass through an explicit 16-bit vendor remote code. Key meanings depend on
+    /// the remote-code document; this does not infer a key from a model name.
+    pub async fn send_remote_code(&mut self, code: u16) -> Result<CommandReceipt> {
+        self.exchange(Request::Command {
+            code: *b"RC",
+            parameter: Vec::new(),
+            data: Some(format!("{code:04X}").into_bytes()),
+            limit: 0,
+        })
+        .await?;
+        self.invalid = false;
+        Ok(CommandReceipt::new(CommandEvidence::Acknowledged))
+    }
+
     /// Documented choices, not live state or proof that a setting is currently available.
     pub fn commands(&self) -> Result<Vec<CommandDescriptor>> {
         self.check_valid()?;

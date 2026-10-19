@@ -68,6 +68,10 @@ impl AlignmentColor {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Pass through a four-digit vendor remote code, for example 732E.
+    Remote {
+        code: String,
+    },
     GammaGet {
         channel: Color,
     },
@@ -161,6 +165,18 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     };
                     match action {
+                        Action::Remote { code } => {
+                            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                return Err(
+                                    "remote code must contain four hexadecimal digits".into()
+                                );
+                            }
+                            Ok(serde_json::to_value(
+                                device
+                                    .send_remote_code(u16::from_str_radix(&code, 16)?)
+                                    .await?,
+                            )?)
+                        }
                         Action::GammaGet { channel } => Ok(serde_json::to_value(
                             device.query_gamma(channel.gamma()).await?.as_slice(),
                         )?),

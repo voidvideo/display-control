@@ -196,3 +196,9 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             device.set_gamma("red", [1])
         await self.drain_closes(5)
+
+    async def test_remote_code_is_explicit_and_encoded_as_four_hex_digits(self):
+        device = await JvcProjector.open(self.address)
+        self.assertEqual(await device.send_remote_code(0x732E), {"evidence": "acknowledged"})
+        await self.drain_closes(4)
+        self.assertEqual(self.commands[-1], b"!\x89\x01RC732E\n")

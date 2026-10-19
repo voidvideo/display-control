@@ -1,6 +1,6 @@
 # Rust display-control library: research and interface proposal
 
-Status: design proposal, 2026-10-19. The initial JVC TCP power backend now exists; see the README
+Status: design proposal, 2026-10-19. The JVC backend now implements catalog-selected controls, serial and discovery; see the README
 for implemented Rust, CLI, and Python surfaces. Device APIs and examples below remain proposed, not
 compile-tested hardware APIs. No package has been published.
 
@@ -44,41 +44,24 @@ path below describes a future sibling checkout, not an existing directory.
 
 ```toml
 [dependencies]
-display-control = { path = "../display-control", default-features = false, features = ["tokio", "jvc", "tcp"] }
+display-control = { path = "../display-control/crates/display-control", default-features = false, features = ["tcp"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time"] }
 ```
 
-The proposed first API uses an explicit driver, endpoint, protocol generation, and
-timeouts. The generation selects documented command mappings; it does not claim that
-the connected hardware has been verified. Authentication is explicit too.
+The implemented API supersedes the profile-selection sketch below: callers
+choose an endpoint and authentication; `open()` acquires the identity and
+selects documented mappings internally. Callers do not choose a protocol
+generation. See the README for executable examples.
 
 ```rust
-use std::time::Duration;
-use display_control::{
-    ConnectionOptions, Endpoint, Authentication, PowerTarget,
-    drivers::jvc::{Jvc, JvcProfile},
-};
+use display_control::{jvc::JvcProjector, DisplayBackend, PowerTarget};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Illustrative protocol generation; test hardware does not define API scope.
-    let options = ConnectionOptions {
-        endpoint: Endpoint::tcp("192.168.1.50", 20554),
-        authentication: Authentication::None,
-        connect_timeout: Duration::from_secs(5),
-        command_timeout: Duration::from_secs(3),
-    };
-
-    let mut projector = Jvc::connect(JvcProfile::XSeries, options).await?;
-
-    // This operation changes projector power. The caller chooses to issue it.
+    let mut projector = JvcProjector::open("192.168.1.50:20554").await?;
     let receipt = projector.set_power(PowerTarget::On).await?;
-    println!("Command result: {receipt:?}");
-
-    // A separate device query; acceptance of power-on is not proof of readiness.
-    let power = projector.query_power_state().await?;
-    println!("Reported power state: {power:?}");
-
+    println!("{:?}", receipt.evidence());
+    println!("{:?}", projector.query_power_state().await?);
     projector.close().await?;
     Ok(())
 }
@@ -205,37 +188,12 @@ on Python. Package platform-specific wheels with
 not require users to install Rust. Python versions and wheel platforms remain
 to be selected, with Windows explicitly included in the intended targets.
 
-Proposed Python package/import name: `display_control`, subject to name
-availability. This is an API sketch, not an installable package or tested example:
+The implemented Python package is `display_control`. It exposes native futures
+as awaitables; `open()` acquires device information before returning the handle.
+See the README for installation and examples. Use `try/finally` with
+`await projector.close()`; an async context manager is not currently exposed.
 
-```python
-import asyncio
-from display_control import Authentication, ConnectionOptions, Endpoint, PowerTarget
-from display_control.jvc import Jvc, JvcProfile
-
-
-async def main():
-    options = ConnectionOptions(
-        endpoint=Endpoint.tcp("192.168.1.50", 20554),
-        authentication=Authentication.none(),
-        connect_timeout_seconds=5.0,
-        command_timeout_seconds=3.0,
-    )
-    async with await Jvc.connect(JvcProfile.X_SERIES, options) as projector:
-        receipt = await projector.set_power(PowerTarget.ON)
-        print(receipt.evidence)
-        print(await projector.query_power_state())
-
-
-asyncio.run(main())
-```
-
-The async context manager closes the session on exit; it does not power off the
-projector. This mirrors the Rust example's explicit action and result semantics.
-Inside an existing Python event loop, callers await operations directly instead
-of invoking `asyncio.run()`.
-
-Propose [pyo3-async-runtimes with its Tokio bridge](https://github.com/PyO3/pyo3-async-runtimes)
+The implementation uses [pyo3-async-runtimes with its Tokio bridge](https://github.com/PyO3/pyo3-async-runtimes)
 to convert Rust futures into Python awaitables. Python owns its asyncio loop;
 the binding layer manages the Rust runtime used by the extension. PyO3 alone
 does not make Tokio I/O run on Python's event loop. Runtime initialization,

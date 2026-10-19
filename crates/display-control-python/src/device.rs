@@ -100,6 +100,19 @@ impl PythonProjector {
         })
     }
 
+    fn send_remote_code<'py>(&self, py: Python<'py>, code: u16) -> PyResult<Bound<'py, PyAny>> {
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            super::json_value(
+                &device
+                    .lock()
+                    .await
+                    .send_remote_code(code)
+                    .await
+                    .map_err(python_error)?,
+            )
+        })
+    }
     fn query_gamma<'py>(&self, py: Python<'py>, channel: &str) -> PyResult<Bound<'py, PyAny>> {
         let channel = gamma_channel(channel)?;
         let device = self.device.clone();

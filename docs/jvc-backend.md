@@ -1,6 +1,6 @@
 # First JVC backend
 
-Status: JVC D-ILA TCP power backend implemented from the external-control
+Status: JVC D-ILA backend implemented from the external-control
 protocol documentation. Simulated-peer validation passed; physical hardware
 validation remains outstanding. See the [README](../README.md) for usage and the
 [JVC revision research](jvc-versioning.md) for document versions, identity
@@ -14,7 +14,7 @@ generations and documented command capabilities define compatibility; the
 projector available for testing does not define the specification.
 
 The implemented authentication exchange is `PJ_OK` / `PJREQ` / `PJACK`.
-Password-authenticated protocol support remains unimplemented. Future protocol
+Explicit SHA-256 password authentication is now implemented. Future protocol
 differences should be represented by their documented behavior, not by naming
 one available test device as the backend profile.
 
@@ -164,7 +164,9 @@ The Rust transaction tests separately exercise framing and failure paths.
 5. `open()` now acquires identity, power, and available firmware before returning
    a ready handle; explicit refresh repeats acquisition. Catalog mappings resolve
    the documented power-on sequence value.
-6. Still planned: input, picture modes, and additional protocol-generation and capability catalogs.
+6. Input, picture settings, installation controls, additional generation catalogs,
+   serial, SDDP discovery and binary calibration transfers are now implemented.
+   See [current coverage](jvc-controls.md) for exact operations and remaining gaps.
 
 The command set is not limited permanently to these first exchanges. Lens,
 installation, processing, and other supported controls remain in the broader
