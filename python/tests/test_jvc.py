@@ -6,6 +6,8 @@ from display_control import JvcProjector, DisplayControlError
 
 class JvcTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.authentication = b"PJREQ"
+        self.setting_payload = b"01"
         self.connections = 0
         self.commands = []
         self.errors = []
@@ -36,7 +38,7 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         try:
             writer.write(b"PJ_OK")
             await writer.drain()
-            self.assertEqual(await reader.readexactly(5), b"PJREQ")
+            self.assertEqual(await reader.readexactly(len(self.authentication)), self.authentication)
             writer.write(b"PJACK")
             await writer.drain()
             command = await reader.readline()
@@ -46,7 +48,7 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
                 code = command[3:5]
                 writer.write(b"\x06\x89\x01" + code + b"\n")
                 if command[0:1] == b"?":
-                    payload = {b"MD": self.identity, b"PW": self.power, b"IF": self.firmware}[code]
+                    payload = {b"MD": self.identity, b"PW": self.power, b"IF": self.firmware, b"PM": self.setting_payload}[code]
                     writer.write(b"@\x89\x01" + code + payload + b"\n")
                 await writer.drain()
             self.assertEqual(await reader.read(1), b"")
@@ -156,3 +158,25 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             device.set_power("cooling")
         self.assertEqual(self.connections, 3)
+
+    async def test_catalog_settings_and_invalid_values(self):
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
+        descriptors = await device.commands()
+        self.assertIn("picture_mode", [d["id"] for d in descriptors])
+        with self.assertRaises(DisplayControlError):
+            await device.set_setting("picture_mode", "bogus")
+        with self.assertRaises(ValueError):
+            device.set_setting("contrast", True)
+        self.assertEqual(self.connections, 3)
+        self.assertEqual(await device.query_setting("picture_mode"), "cinema")
+        self.assertEqual(await device.set_setting("contrast", -2), {"evidence": "acknowledged"})
+        await self.drain_closes(2)
+        self.assertEqual(self.commands[-2:], [b"?\x89\x01PMPM\n", b"!\x89\x01PMCNFFFE\n"])
+
+    async def test_sha256_authentication_applies_to_every_connection(self):
+        import hashlib
+        self.authentication = b"PJREQ_" + hashlib.sha256(b"0123456789JVCKWPJ").hexdigest().encode()
+        device = await JvcProjector.open(self.address, password="0123456789")
+        self.assertEqual(await device.query_power_state(), "on")
+        await self.drain_closes(4)

@@ -1,9 +1,12 @@
 use clap::{Parser, Subcommand};
-use display_control::{jvc::JvcProjector, DisplayBackend, PowerTarget};
-use std::process::ExitCode;
+use display_control::{
+    jvc::{self, Authentication, JvcProjector, SettingValue},
+    DisplayBackend, PowerTarget,
+};
+use std::{net::Ipv4Addr, path::PathBuf, process::ExitCode, time::Duration};
 
 #[derive(Parser)]
-#[command(version, about = "Display control; JVC D-ILA power commands")]
+#[command(version, about = "Display control; JVC D-ILA")]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -12,11 +15,25 @@ struct Args {
 enum Command {
     /// Print implementation metadata, not discovered devices.
     Backends,
-    /// Execute one JVC power exchange. No automatic retries.
-    Jvc {
-        /// IP or hostname and port, for example 192.168.1.20:20554.
+    /// Enumerate serial adapters without sending commands.
+    SerialPorts,
+    /// Send an SDDP search on one selected local interface.
+    Discover {
         #[arg(long)]
-        address: String,
+        local_address: Ipv4Addr,
+        #[arg(long, default_value_t = 3)]
+        seconds: u64,
+    },
+    /// Open the display, acquire information, then execute one action. No retries.
+    Jvc {
+        #[arg(long, required_unless_present = "serial", conflicts_with = "serial")]
+        address: Option<String>,
+        /// RS-232 port at 19200 baud, 8N1, no flow control.
+        #[arg(long, conflicts_with = "password_file")]
+        serial: Option<String>,
+        /// Select SHA-256 authentication; file contains the password (one optional final newline).
+        #[arg(long, requires = "address")]
+        password_file: Option<PathBuf>,
         #[command(subcommand)]
         action: Action,
     },
@@ -25,12 +42,26 @@ enum Command {
 enum Action {
     #[command(name = "power-state")]
     State,
-    /// Open and print acquired device information.
     Info,
     #[command(name = "power-on")]
     On,
     #[command(name = "power-standby")]
     Standby,
+    /// List the acquired catalog's named controls and valid choices.
+    Commands,
+    Get {
+        setting: String,
+    },
+    /// Set an enumerated choice, using an ID from commands.
+    Set {
+        setting: String,
+        value: String,
+    },
+    /// Set a signed numeric value; device-specific adjustment limits still apply.
+    SetNumber {
+        setting: String,
+        value: i16,
+    },
 }
 fn main() -> ExitCode {
     match run(Args::parse()) {
@@ -42,27 +73,78 @@ fn main() -> ExitCode {
     }
 }
 fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    let value = match args.command {
-        Command::Backends => serde_json::to_value(display_control::backend_catalog())?,
-        Command::Jvc { address, action } => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?
-            .block_on(async {
-                let mut device = JvcProjector::open(address).await?;
-                match action {
-                    Action::Info => Ok(serde_json::to_value(device.information()?)?),
-                    Action::State => Ok::<_, Box<dyn std::error::Error>>(serde_json::to_value(
-                        device.query_power_state().await?,
-                    )?),
-                    Action::On => Ok(serde_json::to_value(
-                        device.set_power(PowerTarget::On).await?,
-                    )?),
-                    Action::Standby => Ok(serde_json::to_value(
-                        device.set_power(PowerTarget::Standby).await?,
-                    )?),
+    let value = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            match args.command {
+                Command::Backends => Ok(serde_json::to_value(display_control::backend_catalog())?),
+                Command::SerialPorts => Ok(serde_json::to_value(jvc::serial::serial_ports()?)?),
+                Command::Discover {
+                    local_address,
+                    seconds,
+                } => Ok(serde_json::to_value(
+                    jvc::discovery::discover(local_address, Duration::from_secs(seconds)).await?,
+                )?),
+                Command::Jvc {
+                    address,
+                    serial,
+                    password_file,
+                    action,
+                } => {
+                    let mut device = match (address, serial) {
+                        (Some(address), None) => {
+                            let auth = match password_file {
+                                Some(path) => {
+                                    let password = std::fs::read_to_string(path)?;
+                                    Authentication::sha256(
+                                        password
+                                            .strip_suffix("\r\n")
+                                            .or_else(|| password.strip_suffix('\n'))
+                                            .unwrap_or(&password),
+                                    )?
+                                }
+                                None => Authentication::none(),
+                            };
+                            JvcProjector::open_authenticated(address, auth, Duration::from_secs(5))
+                                .await?
+                        }
+                        (None, Some(port)) => {
+                            JvcProjector::open_serial(port, Duration::from_secs(5)).await?
+                        }
+                        (Some(_), Some(_)) | (None, None) => {
+                            return Err("select exactly one endpoint".into())
+                        }
+                    };
+                    match action {
+                        Action::Info => Ok(serde_json::to_value(device.information()?)?),
+                        Action::Commands => Ok(serde_json::to_value(device.commands()?)?),
+                        Action::Get { setting } => {
+                            Ok(serde_json::to_value(device.query_setting(&setting).await?)?)
+                        }
+                        Action::Set { setting, value } => Ok(serde_json::to_value(
+                            device
+                                .set_setting(&setting, SettingValue::Choice(value))
+                                .await?,
+                        )?),
+                        Action::SetNumber { setting, value } => Ok(serde_json::to_value(
+                            device
+                                .set_setting(&setting, SettingValue::Number(value))
+                                .await?,
+                        )?),
+                        Action::State => Ok::<_, Box<dyn std::error::Error>>(serde_json::to_value(
+                            device.query_power_state().await?,
+                        )?),
+                        Action::On => Ok(serde_json::to_value(
+                            device.set_power(PowerTarget::On).await?,
+                        )?),
+                        Action::Standby => Ok(serde_json::to_value(
+                            device.set_power(PowerTarget::Standby).await?,
+                        )?),
+                    }
                 }
-            })?,
-    };
+            }
+        })?;
     serde_json::to_writer_pretty(std::io::stdout().lock(), &value)?;
     println!();
     Ok(())

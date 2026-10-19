@@ -1,6 +1,6 @@
 use crate::error::python_error;
 use display_control::{
-    jvc::{Catalog, Firmware, JvcProjector as RustProjector},
+    jvc::{Authentication, Catalog, Firmware, JvcProjector as RustProjector, SettingValue},
     CommandEvidence, DisplayBackend, PowerState, PowerTarget, Support,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -15,12 +15,88 @@ pub(crate) struct PythonProjector {
 #[pymethods]
 impl PythonProjector {
     #[staticmethod]
-    fn open<'py>(py: Python<'py>, address: String) -> PyResult<Bound<'py, PyAny>> {
+    #[pyo3(signature = (address, *, password=None))]
+    fn open<'py>(
+        py: Python<'py>,
+        address: String,
+        password: Option<String>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let authentication = match password {
+            Some(value) => Authentication::sha256(&value).map_err(python_error)?,
+            None => Authentication::none(),
+        };
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let projector = RustProjector::open(address).await.map_err(python_error)?;
+            let projector = RustProjector::open_authenticated(
+                address,
+                authentication,
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            .map_err(python_error)?;
             Ok(Self {
                 device: Arc::new(Mutex::new(projector)),
             })
+        })
+    }
+
+    #[staticmethod]
+    fn open_serial<'py>(py: Python<'py>, port: String) -> PyResult<Bound<'py, PyAny>> {
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let projector = RustProjector::open_serial(port, std::time::Duration::from_secs(5))
+                .await
+                .map_err(python_error)?;
+            Ok(Self {
+                device: Arc::new(Mutex::new(projector)),
+            })
+        })
+    }
+    fn commands<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let value = device.lock().await.commands().map_err(python_error)?;
+            super::json_value(&value)
+        })
+    }
+    fn query_setting<'py>(&self, py: Python<'py>, setting: String) -> PyResult<Bound<'py, PyAny>> {
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let value = device
+                .lock()
+                .await
+                .query_setting(&setting)
+                .await
+                .map_err(python_error)?;
+            super::json_value(&value)
+        })
+    }
+    fn set_setting<'py>(
+        &self,
+        py: Python<'py>,
+        setting: String,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let value = if value.is_instance_of::<pyo3::types::PyBool>() {
+            return Err(PyValueError::new_err(
+                "use an explicit choice, not a boolean",
+            ));
+        } else if let Ok(number) = value.extract::<i16>() {
+            SettingValue::Number(number)
+        } else if let Ok(choice) = value.extract::<String>() {
+            SettingValue::Choice(choice)
+        } else {
+            return Err(PyValueError::new_err(
+                "value must be a choice string or signed 16-bit integer",
+            ));
+        };
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            let receipt = device
+                .lock()
+                .await
+                .set_setting(&setting, value)
+                .await
+                .map_err(python_error)?;
+            super::json_value(&receipt)
         })
     }
     fn information<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
