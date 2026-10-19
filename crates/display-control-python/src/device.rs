@@ -99,6 +99,77 @@ impl PythonProjector {
             super::json_value(&receipt)
         })
     }
+
+    fn query_gamma<'py>(&self, py: Python<'py>, channel: &str) -> PyResult<Bound<'py, PyAny>> {
+        let channel = gamma_channel(channel)?;
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            Ok(device
+                .lock()
+                .await
+                .query_gamma(channel)
+                .await
+                .map_err(python_error)?
+                .to_vec())
+        })
+    }
+    fn set_gamma<'py>(
+        &self,
+        py: Python<'py>,
+        channel: &str,
+        values: Vec<u16>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let channel = gamma_channel(channel)?;
+        let table: [u16; 256] = values
+            .try_into()
+            .map_err(|_| PyValueError::new_err("gamma requires exactly 256 entries"))?;
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            super::json_value(
+                &device
+                    .lock()
+                    .await
+                    .set_gamma(channel, &table)
+                    .await
+                    .map_err(python_error)?,
+            )
+        })
+    }
+    fn query_alignment<'py>(&self, py: Python<'py>, channel: &str) -> PyResult<Bound<'py, PyAny>> {
+        let channel = alignment_channel(channel)?;
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            Ok(device
+                .lock()
+                .await
+                .query_alignment(channel)
+                .await
+                .map_err(python_error)?
+                .to_vec())
+        })
+    }
+    fn set_alignment<'py>(
+        &self,
+        py: Python<'py>,
+        channel: &str,
+        values: Vec<u8>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let channel = alignment_channel(channel)?;
+        let block: [u8; 256] = values
+            .try_into()
+            .map_err(|_| PyValueError::new_err("alignment requires exactly 256 bytes"))?;
+        let device = self.device.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            super::json_value(
+                &device
+                    .lock()
+                    .await
+                    .set_alignment(channel, &block)
+                    .await
+                    .map_err(python_error)?,
+            )
+        })
+    }
     fn information<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let device = self.device.clone();
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
@@ -190,5 +261,27 @@ impl PythonProjector {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             device.lock().await.close().await.map_err(python_error)
         })
+    }
+}
+
+fn gamma_channel(value: &str) -> PyResult<display_control::jvc::GammaChannel> {
+    use display_control::jvc::GammaChannel;
+    match value {
+        "red" => Ok(GammaChannel::Red),
+        "green" => Ok(GammaChannel::Green),
+        "blue" => Ok(GammaChannel::Blue),
+        _ => Err(PyValueError::new_err(
+            "gamma channel must be red, green or blue",
+        )),
+    }
+}
+fn alignment_channel(value: &str) -> PyResult<display_control::jvc::AlignmentChannel> {
+    use display_control::jvc::AlignmentChannel;
+    match value {
+        "red" => Ok(AlignmentChannel::Red),
+        "blue" => Ok(AlignmentChannel::Blue),
+        _ => Err(PyValueError::new_err(
+            "alignment channel must be red or blue",
+        )),
     }
 }

@@ -54,7 +54,35 @@ async fn transaction<S: AsyncRead + AsyncWrite + Unpin>(
     let mut transmission = Transmission::NotAttempted;
     timeout(deadline, async {
         send_command(socket, &request.frame(), &mut transmission).await?;
-        let state = read_reply(socket, &request).await?;
+        let state = match &request {
+            Request::Binary {
+                code,
+                payload,
+                length,
+            } => {
+                read_ack(socket, *code).await?;
+                match payload {
+                    Some(data) => {
+                        send_command(socket, data, &mut transmission).await?;
+                        read_ack(socket, *code).await?;
+                        Vec::new()
+                    }
+                    None => {
+                        let mut data = vec![0; *length];
+                        socket
+                            .read_exact(&mut data)
+                            .await
+                            .map_err(|e| transport_error(e, Transmission::Completed))?;
+                        data
+                    }
+                }
+            }
+            Request::Power
+            | Request::SetPower(_)
+            | Request::Identity
+            | Request::Firmware
+            | Request::Command { .. } => read_reply(socket, &request).await?,
+        };
         Ok(state)
     })
     .await
@@ -120,14 +148,7 @@ async fn send_command<S: AsyncWrite + Unpin>(
 
 async fn read_reply<S: AsyncRead + Unpin>(socket: &mut S, request: &Request) -> Result<Vec<u8>> {
     let code = request.code();
-    let mut ack = [0; 6];
-    socket
-        .read_exact(&mut ack)
-        .await
-        .map_err(|source| transport_error(source, Transmission::Completed))?;
-    if ack != [6, 0x89, 1, code[0], code[1], 10] {
-        return Err(malformed("invalid command acknowledgment"));
-    }
+    read_ack(socket, code).await?;
     let Some(limit) = request.response_limit() else {
         return Ok(Vec::new());
     };
@@ -166,6 +187,18 @@ fn malformed(reason: &str) -> Error {
     Error::MalformedResponse {
         reason: reason.into(),
     }
+}
+
+async fn read_ack<S: AsyncRead + Unpin>(socket: &mut S, code: [u8; 2]) -> Result<()> {
+    let mut ack = [0; 6];
+    socket
+        .read_exact(&mut ack)
+        .await
+        .map_err(|source| transport_error(source, Transmission::Completed))?;
+    if ack != [6, 0x89, 1, code[0], code[1], 10] {
+        return Err(malformed("invalid command acknowledgment"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

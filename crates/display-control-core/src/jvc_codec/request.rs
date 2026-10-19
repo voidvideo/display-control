@@ -7,6 +7,11 @@ pub enum Request {
     SetPower(PowerTarget),
     Identity,
     Firmware,
+    Binary {
+        code: [u8; 2],
+        payload: Option<Vec<u8>>,
+        length: usize,
+    },
     Command {
         code: [u8; 2],
         parameter: Vec<u8>,
@@ -21,6 +26,14 @@ impl Request {
             Self::SetPower(target) => encode_power_target(*target).to_vec(),
             Self::Identity => b"?\x89\x01MD\n".to_vec(),
             Self::Firmware => b"?\x89\x01IFSV\n".to_vec(),
+            Self::Binary { code, payload, .. } => vec![
+                if payload.is_some() { b'!' } else { b'?' },
+                0x89,
+                1,
+                code[0],
+                code[1],
+                b'\n',
+            ],
             Self::Command {
                 code,
                 parameter,
@@ -43,12 +56,12 @@ impl Request {
             Self::Power | Self::SetPower(_) => *b"PW",
             Self::Identity => *b"MD",
             Self::Firmware => *b"IF",
-            Self::Command { code, .. } => *code,
+            Self::Command { code, .. } | Self::Binary { code, .. } => *code,
         }
     }
     pub fn response_limit(&self) -> Option<usize> {
         match self {
-            Self::SetPower(_) => None,
+            Self::SetPower(_) | Self::Binary { .. } => None,
             Self::Power => Some(1),
             Self::Identity => Some(64),
             Self::Firmware => Some(6),

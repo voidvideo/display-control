@@ -47,7 +47,13 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
             if not self.silent:
                 code = command[3:5]
                 writer.write(b"\x06\x89\x01" + code + b"\n")
-                if command[0:1] == b"?":
+                if command == b"?\x89\x01GG\n":
+                    writer.write(bytes(range(256)) * 2)
+                elif command == b"!\x89\x01GR\n":
+                    await writer.drain()
+                    self.assertEqual(await reader.readexactly(512), bytes(range(256)) * 2)
+                    writer.write(b"\x06\x89\x01GR\n")
+                elif command[0:1] == b"?":
                     payload = {b"MD": self.identity, b"PW": self.power, b"IF": self.firmware, b"PM": self.setting_payload}[code]
                     writer.write(b"@\x89\x01" + code + payload + b"\n")
                 await writer.drain()
@@ -180,3 +186,13 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         device = await JvcProjector.open(self.address, password="0123456789")
         self.assertEqual(await device.query_power_state(), "on")
         await self.drain_closes(4)
+
+    async def test_binary_gamma_api(self):
+        device = await JvcProjector.open(self.address)
+        table = await device.query_gamma("green")
+        self.assertEqual(len(table), 256)
+        self.assertEqual(table[:2], [256, 770])
+        self.assertEqual(await device.set_gamma("red", table), {"evidence": "acknowledged"})
+        with self.assertRaises(ValueError):
+            device.set_gamma("red", [1])
+        await self.drain_closes(5)

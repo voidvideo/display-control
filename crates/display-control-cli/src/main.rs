@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use display_control::{
     jvc::{self, Authentication, JvcProjector, SettingValue},
     DisplayBackend, PowerTarget,
@@ -38,8 +38,52 @@ enum Command {
         action: Action,
     },
 }
+#[derive(Clone, Copy, ValueEnum)]
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+impl Color {
+    fn gamma(self) -> jvc::GammaChannel {
+        match self {
+            Self::Red => jvc::GammaChannel::Red,
+            Self::Green => jvc::GammaChannel::Green,
+            Self::Blue => jvc::GammaChannel::Blue,
+        }
+    }
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum AlignmentColor {
+    Red,
+    Blue,
+}
+impl AlignmentColor {
+    fn channel(self) -> jvc::AlignmentChannel {
+        match self {
+            Self::Red => jvc::AlignmentChannel::Red,
+            Self::Blue => jvc::AlignmentChannel::Blue,
+        }
+    }
+}
 #[derive(Subcommand)]
 enum Action {
+    GammaGet {
+        channel: Color,
+    },
+    /// Write 256 u16 entries from a JSON array to the selected custom gamma bank.
+    GammaSet {
+        channel: Color,
+        file: PathBuf,
+    },
+    AlignmentGet {
+        channel: AlignmentColor,
+    },
+    /// Write a 256-byte JSON array, preserving the reserved tail from a read.
+    AlignmentSet {
+        channel: AlignmentColor,
+        file: PathBuf,
+    },
     #[command(name = "power-state")]
     State,
     Info,
@@ -117,6 +161,32 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     };
                     match action {
+                        Action::GammaGet { channel } => Ok(serde_json::to_value(
+                            device.query_gamma(channel.gamma()).await?.as_slice(),
+                        )?),
+                        Action::GammaSet { channel, file } => {
+                            let values: Vec<u16> =
+                                serde_json::from_reader(std::fs::File::open(file)?)?;
+                            let table: [u16; 256] = values
+                                .try_into()
+                                .map_err(|_| "gamma requires 256 entries")?;
+                            Ok(serde_json::to_value(
+                                device.set_gamma(channel.gamma(), &table).await?,
+                            )?)
+                        }
+                        Action::AlignmentGet { channel } => Ok(serde_json::to_value(
+                            device.query_alignment(channel.channel()).await?.as_slice(),
+                        )?),
+                        Action::AlignmentSet { channel, file } => {
+                            let values: Vec<u8> =
+                                serde_json::from_reader(std::fs::File::open(file)?)?;
+                            let block: [u8; 256] = values
+                                .try_into()
+                                .map_err(|_| "alignment requires 256 bytes")?;
+                            Ok(serde_json::to_value(
+                                device.set_alignment(channel.channel(), &block).await?,
+                            )?)
+                        }
                         Action::Info => Ok(serde_json::to_value(device.information()?)?),
                         Action::Commands => Ok(serde_json::to_value(device.commands()?)?),
                         Action::Get { setting } => {

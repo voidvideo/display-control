@@ -292,3 +292,49 @@ async fn setting_commands_validate_before_io_and_use_catalog_framing() -> TestRe
     server.await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn binary_gamma_preserves_newlines_and_requires_second_ack() -> TestResult {
+    use display_control::jvc::{AlignmentChannel, GammaChannel};
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let table = std::array::from_fn::<_, 256, _>(|i| i as u16);
+    let expected: Vec<u8> = table.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let server = tokio::spawn(async move {
+        acquisition(&listener).await?;
+        let (mut socket, _) = listener.accept().await?;
+        handshake(&mut socket).await?;
+        let mut command = [0; 6];
+        socket.read_exact(&mut command).await?;
+        assert_eq!(&command, b"?\x89\x01GG\n");
+        socket.write_all(b"\x06\x89\x01GG\n").await?;
+        fragmented(&mut socket, &expected).await?;
+        eof(&mut socket).await?;
+        let (mut socket, _) = listener.accept().await?;
+        handshake(&mut socket).await?;
+        socket.read_exact(&mut command).await?;
+        assert_eq!(&command, b"!\x89\x01GR\n");
+        socket.write_all(b"\x06\x89\x01GR\n").await?;
+        let mut data = [0; 512];
+        socket.read_exact(&mut data).await?;
+        assert_eq!(data.as_slice(), expected);
+        socket.write_all(b"\x06\x89\x01GR\n").await?;
+        eof(&mut socket).await?;
+        Ok::<_, io::Error>(())
+    });
+    let mut device = JvcProjector::open(address).await?;
+    assert!(device
+        .set_alignment(AlignmentChannel::Red, &[127; 256])
+        .await
+        .is_err());
+    assert_eq!(device.query_gamma(GammaChannel::Green).await?, table);
+    assert_eq!(
+        device
+            .set_gamma(GammaChannel::Red, &table)
+            .await?
+            .evidence(),
+        CommandEvidence::Acknowledged
+    );
+    server.await??;
+    Ok(())
+}

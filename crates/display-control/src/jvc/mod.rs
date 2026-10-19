@@ -1,6 +1,8 @@
 //! JVC D-ILA API. Open acquires information once; commands use fresh sockets.
+mod calibration;
 mod commands;
 mod connection;
+pub use calibration::{AlignmentChannel, GammaChannel};
 mod information;
 pub use commands::{Choice, CommandDescriptor, Encoding, SettingValue};
 pub use connection::Authentication;
