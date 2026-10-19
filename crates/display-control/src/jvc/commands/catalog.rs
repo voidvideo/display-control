@@ -1,5 +1,5 @@
 use super::{Catalog, Choice, CommandDescriptor, Encoding};
-fn choices(text: &'static str) -> Encoding {
+pub(super) fn choices(text: &'static str) -> Encoding {
     Encoding::Choice {
         choices: text
             .split_whitespace()
@@ -31,148 +31,8 @@ pub(super) fn commands(catalog: Catalog, identity: &str) -> Vec<CommandDescripto
     if catalog == Catalog::Unknown {
         return out;
     }
-    add("contrast", "PMCN", true, true, Encoding::Signed16);
-    add("brightness", "PMBR", true, true, Encoding::Signed16);
-    add("color", "PMCO", true, true, Encoding::Signed16);
-    add("tint", "PMTI", true, true, Encoding::Signed16);
-    add("gain_red", "PMGR", true, true, Encoding::Signed16);
-    add("gain_green", "PMGG", true, true, Encoding::Signed16);
-    add("gain_blue", "PMGB", true, true, Encoding::Signed16);
-    add("offset_red", "PMOR", true, true, Encoding::Signed16);
-    add("offset_green", "PMOG", true, true, Encoding::Signed16);
-    add("offset_blue", "PMOB", true, true, Encoding::Signed16);
-    add("picture_tone_white", "PMFW", true, true, Encoding::Signed16);
-    add("picture_tone_red", "PMFR", true, true, Encoding::Signed16);
-    add("picture_tone_green", "PMFG", true, true, Encoding::Signed16);
-    add("picture_tone_blue", "PMFB", true, true, Encoding::Signed16);
-    add("bright_level_white", "PMRW", true, true, Encoding::Signed16);
-    add("bright_level_red", "PMRR", true, true, Encoding::Signed16);
-    add("bright_level_green", "PMRG", true, true, Encoding::Signed16);
-    add("bright_level_blue", "PMRB", true, true, Encoding::Signed16);
-    add("dark_level_white", "PMKW", true, true, Encoding::Signed16);
-    add("dark_level_red", "PMKR", true, true, Encoding::Signed16);
-    add("dark_level_green", "PMKG", true, true, Encoding::Signed16);
-    add("dark_level_blue", "PMKB", true, true, Encoding::Signed16);
-    add("mask_left", "ISML", true, true, Encoding::Signed16);
-    add("mask_right", "ISMR", true, true, Encoding::Signed16);
-    add("mask_top", "ISMT", true, true, Encoding::Signed16);
-    add("mask_bottom", "ISMB", true, true, Encoding::Signed16);
-    add("lens_aperture", "PMLA", true, true, Encoding::Signed16);
-    add("enhance", "PMEN", true, true, Encoding::Signed16);
-    add("hue_red", "PMHR", true, true, Encoding::Signed16);
-    add("hue_yellow", "PMHY", true, true, Encoding::Signed16);
-    add("hue_green", "PMHG", true, true, Encoding::Signed16);
-    add("hue_cyan", "PMHC", true, true, Encoding::Signed16);
-    add("hue_blue", "PMHB", true, true, Encoding::Signed16);
-    add("hue_magenta", "PMHM", true, true, Encoding::Signed16);
-    add("saturation_red", "PMSR", true, true, Encoding::Signed16);
-    add("saturation_yellow", "PMSY", true, true, Encoding::Signed16);
-    add("saturation_green", "PMSG", true, true, Encoding::Signed16);
-    add("saturation_cyan", "PMSC", true, true, Encoding::Signed16);
-    add("saturation_blue", "PMSB", true, true, Encoding::Signed16);
-    add("saturation_magenta", "PMSM", true, true, Encoding::Signed16);
-    add(
-        "color_brightness_red",
-        "PMLR",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "color_brightness_yellow",
-        "PMLY",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "color_brightness_green",
-        "PMLG",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "color_brightness_cyan",
-        "PMLC",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "color_brightness_blue",
-        "PMLB",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "color_brightness_magenta",
-        "PMLM",
-        true,
-        true,
-        Encoding::Signed16,
-    );
-    add(
-        "hdmi_range",
-        "ISIL",
-        true,
-        true,
-        choices("limited=0 full=1 super_white=2 auto=3"),
-    );
-    add(
-        "hdmi_color_space",
-        "ISHS",
-        true,
-        true,
-        choices("auto=0 ycbcr444=1 ycbcr422=2 rgb=3"),
-    );
-    add("lens_lock", "INLL", true, true, choices("off=0 on=1"));
-    add("lens_pattern", "INIP", true, true, choices("off=0 on=1"));
-    add(
-        "installation_style",
-        "INIS",
-        true,
-        true,
-        choices("front=0 ceiling_front=1 rear=2 ceiling_rear=3"),
-    );
-    add(
-        "color_management",
-        "PMCB",
-        true,
-        true,
-        choices("off=0 on=1"),
-    );
-    add("screen_adjust", "INSC", true, true, choices("off=0 on=1"));
-    add("panel_alignment", "INPA", true, true, choices("off=0 on=1"));
-    add("eco_mode", "FUEM", true, true, choices("off=0 on=1"));
-    add("control4", "FUCF", true, true, choices("off=0 on=1"));
-    add("high_altitude", "INHA", true, true, choices("off=0 on=1"));
-    add("background", "DSBC", true, true, choices("blue=0 black=1"));
-    add(
-        "menu_position",
-        "DSMP",
-        true,
-        true,
-        choices("top_left=0 top_right=1 center=2 bottom_left=3 bottom_right=4"),
-    );
-    add("source_display", "DSSD", true, true, choices("off=0 on=1"));
-    add("logo", "DSLO", true, true, choices("off=0 on=1"));
-    add(
-        "off_timer",
-        "FUOT",
-        true,
-        true,
-        choices("off=0 one_hour=1 two_hours=2 three_hours=3 four_hours=4"),
-    );
-    add("focus_near", "INFN", true, true, choices("stop=0 start=1"));
-    add("focus_far", "INFF", true, true, choices("stop=0 start=1"));
-    add("zoom_tele", "INZT", true, true, choices("stop=0 start=1"));
-    add("zoom_wide", "INZW", true, true, choices("stop=0 start=1"));
-    add("shift_left", "INSL", true, true, choices("stop=0 start=1"));
-    add("shift_right", "INSR", true, true, choices("stop=0 start=1"));
-    add("shift_up", "INSU", true, true, choices("stop=0 start=1"));
-    add("shift_down", "INSD", true, true, choices("stop=0 start=1"));
+    super::common::add(&mut add);
+    super::tone::add(catalog, identity, &mut add);
     match catalog {
         Catalog::Commands2015 => {
             let modes = if identity == "ILAFPJ -- XHP3" {
@@ -242,6 +102,15 @@ pub(super) fn commands(catalog: Catalog, identity: &str) -> Vec<CommandDescripto
             add("color_profile", "PMPR", true, true, choices(profiles));
         }
         Catalog::Commands2018 => {
+            let profiles = if matches!(identity, "ILAFPJ -- A2B1" | "ILAFPJ -- B2A1") {
+                "off=00 film_1=01 film_2=02 bt709=03 cinema=04 anime=06 video=08 hdr=0A bt2020=0B thx=0D custom_1=0E custom_2=0F custom_3=10 custom_4=11 custom_5=12 dci=21 custom_6=22"
+            } else if matches!(identity, "ILAFPJ -- A2B2" | "ILAFPJ -- B2A2") {
+                "off=00 film_1=01 film_2=02 bt709=03 cinema=04 anime=06 video=08 hdr=0A bt2020=0B custom_1=0E custom_2=0F custom_3=10 custom_4=11 custom_5=12 dci=21 custom_6=22"
+            } else {
+                "off=00 bt709=03 cinema=04 video=08 hdr=0A custom_1=0E custom_2=0F custom_3=10 custom_4=11 custom_5=12 dci=21 custom_6=22"
+            };
+            add("color_profile", "PMPR", true, true, choices(profiles));
+
             let modes = if identity.ends_with('1') {
                 "film=00 cinema=01 natural=03 hdr10=04 thx=06 user_1=0C user_2=0D user_3=0E user_4=0F user_5=10 user_6=11 hlg=14"
             } else if identity.ends_with('2') {
@@ -273,15 +142,123 @@ pub(super) fn commands(catalog: Catalog, identity: &str) -> Vec<CommandDescripto
                 true,
                 choices("1=0 2=1 3=2 4=3 5=4 6=5 7=6 8=7 9=8 10=9"),
             );
+        }
+        Catalog::Commands2021 => {
+            let wide = matches!(identity, "ILAFPJ -- B5A1" | "ILAFPJ -- B5A2");
+            let modes = if wide {
+                "film=00 cinema=01 natural=03 hdr10=04 frame_adapt_hdr=0B user_1=0C user_2=0D user_3=0E user_4=0F user_5=10 user_6=11 hlg=14 hdr10_plus=15 pana_pq=16"
+            } else {
+                "cinema=01 natural=03 hdr10=04 frame_adapt_hdr=0B user_1=0C user_2=0D user_3=0E user_4=0F user_5=10 user_6=11 hlg=14 hdr10_plus=15 pana_pq=16"
+            };
+            add("picture_mode", "PMPM", true, true, choices(modes));
+            let profiles = if wide {
+                "off_normal=00 film_1=01 film_2=02 bt709=03 cinema=04 anime=06 video=08 bt2020_wide=0B custom_1=0E custom_2=0F custom_3=10 custom_4=11 custom_5=12 dci=21 custom_6=22 bt2020_normal=24 off_wide=25 auto=26"
+            } else {
+                "off_normal=00 bt709=03 cinema=04 video=08 custom_1=0E custom_2=0F custom_3=10 custom_4=11 custom_5=12 dci=21 custom_6=22 bt2020_normal=24 auto=26"
+            };
+            add("color_profile", "PMPR", true, true, choices(profiles));
+            add("mask", "ISMA", true, true, choices("on=1 off=2"));
             add(
-                "installation_memory_save",
-                "INMS",
+                "aspect",
+                "ISAS",
+                true,
+                true,
+                choices("zoom=2 auto=3 native=4"),
+            );
+            add(
+                "anamorphic",
+                "INVS",
+                true,
+                true,
+                choices("off=0 a=1 b=2 c=3 d=4"),
+            );
+            add(
+                "installation_memory_load",
+                "INML",
                 false,
                 true,
                 choices("1=0 2=1 3=2 4=3 5=4 6=5 7=6 8=7 9=8 10=9"),
             );
+            add("low_latency", "PMLL", true, true, choices("off=0 on=1"));
+            add(
+                "clear_motion_drive",
+                "PMCM",
+                true,
+                true,
+                choices("off=0 low=3 high=4 inverse_telecine=5"),
+            );
+            add(
+                "motion_enhance",
+                "PMME",
+                true,
+                true,
+                choices("off=0 low=1 high=2"),
+            );
+            add(
+                "hdr_level",
+                "PMHL",
+                true,
+                true,
+                choices("auto=0 minus_2=1 minus_1=2 zero=3 plus_1=4 plus_2=5"),
+            );
+            add(
+                "hdr10_picture_mode",
+                "ISHD",
+                true,
+                true,
+                choices(
+                    "hdr10=1 user_4=5 user_5=6 user_6=7 frame_adapt_hdr=8 pana_pq=9 last_setting=F",
+                ),
+            );
+            add(
+                "hlg_picture_mode",
+                "ISHL",
+                true,
+                true,
+                choices("hlg=1 user_4=5 user_5=6 user_6=7 last_setting=F"),
+            );
+            if identity == "ILAFPJ -- B5B1" {
+                add("lamp_power", "PMLP", true, true, choices("low=0 high=1"));
+                add(
+                    "intelligent_aperture",
+                    "PMDI",
+                    true,
+                    true,
+                    choices("off=0 auto_1=1 auto_2=2"),
+                );
+            } else {
+                add(
+                    "laser_power",
+                    "PMLP",
+                    true,
+                    true,
+                    choices("low=0 high=1 mid=2"),
+                );
+                add(
+                    "dynamic_control",
+                    "PMDC",
+                    true,
+                    true,
+                    choices("off=0 mode_1=1 mode_2=2"),
+                );
+                add("eshift", "PMUS", true, true, choices("off=0 on=1"));
+            }
         }
         Catalog::Commands2024 | Catalog::Commands2025 => {
+            add(
+                "dynamic_control",
+                "PMDC",
+                true,
+                true,
+                choices("off=0 low=1 high=2 balanced=3"),
+            );
+            add("laser_current", "PMCV", true, true, Encoding::Signed16);
+            add("max_cll", "IFMC", true, false, Encoding::Signed16);
+            add("max_fall", "IFMF", true, false, Encoding::Signed16);
+            if catalog == Catalog::Commands2024 {
+                add("max_dml", "IFMD", true, false, Encoding::Signed16);
+            }
+
             let modes = if catalog == Catalog::Commands2024 {
                 "cinema=01 natural=03 frame_adapt_hdr=0B sdr_1=0C sdr_2=0D hdr_1=0E hdr_2=0F hlg=14 hdr10_plus=15 filmmaker=17 frame_adapt_hdr_2=18 vivid=1B"
             } else {
@@ -330,13 +307,15 @@ pub(super) fn commands(catalog: Catalog, identity: &str) -> Vec<CommandDescripto
                 true,
                 choices(memory),
             );
-            add(
-                "installation_memory_save",
-                "INMS",
-                false,
-                true,
-                choices(memory),
-            );
+            if catalog == Catalog::Commands2024 {
+                add(
+                    "installation_memory_save",
+                    "INMS",
+                    false,
+                    true,
+                    choices(memory),
+                );
+            }
             let profiles = if identity == "ILAFPJ -- D8A2" {
                 "off_normal=00 bt709=03 cinema=04 video=08 custom_1=0E custom_2=0F custom_3=10 custom_4=11 dci=21 vivid=23 bt2020_normal=24 auto=26"
             } else {

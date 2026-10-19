@@ -34,6 +34,7 @@ impl JvcProjector {
         self.check_valid()?;
         match self.information.catalog() {
             Catalog::Commands2015
+            | Catalog::Commands2021
             | Catalog::Commands2018
             | Catalog::Commands2024
             | Catalog::Commands2025 => Ok(()),

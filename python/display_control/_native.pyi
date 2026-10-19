@@ -7,7 +7,7 @@ class DisplayControlError(Exception):
     transmission: Literal["not_attempted", "may_have_occurred", "completed"] | None
 class DeviceInformation(TypedDict):
     identity: str
-    catalog: Literal["commands2015", "commands2018", "commands2024", "commands2025", "unknown"]
+    catalog: Literal["commands2015", "commands2018", "commands2021", "commands2024", "commands2025", "unknown"]
     firmware_status: Literal["available", "deferred_until_power_on"]
     firmware_raw: str | None
     power_on_sequence_support: Literal["supported", "unsupported", "unknown"]

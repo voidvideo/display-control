@@ -8,6 +8,7 @@ use serde::Serialize;
 pub enum Catalog {
     Commands2015,
     Commands2018,
+    Commands2021,
     Commands2024,
     Commands2025,
     Unknown,
@@ -36,6 +37,9 @@ impl DeviceInformation {
             "ILAFPJ -- XHP1" | "ILAFPJ -- XHP2" | "ILAFPJ -- XHP3" => Catalog::Commands2015,
             "ILAFPJ -- A2B1" | "ILAFPJ -- A2B2" | "ILAFPJ -- A2B3" | "ILAFPJ -- B2A1"
             | "ILAFPJ -- B2A2" | "ILAFPJ -- B2A3" => Catalog::Commands2018,
+            "ILAFPJ -- B5A1" | "ILAFPJ -- B5A2" | "ILAFPJ -- B5A3" | "ILAFPJ -- B5B1" => {
+                Catalog::Commands2021
+            }
             "ILAFPJ -- D8A1" | "ILAFPJ -- D8A2" => Catalog::Commands2024,
             "ILAFPJ -- B8A1" | "ILAFPJ -- B8A2" => Catalog::Commands2025,
             _ => Catalog::Unknown,
@@ -58,7 +62,9 @@ impl DeviceInformation {
     /// Evidence for interpreting power value 3 as the power-on sequence.
     pub fn power_on_sequence_support(&self) -> Support {
         match self.catalog {
-            Catalog::Commands2015 | Catalog::Commands2018 => Support::Unsupported,
+            Catalog::Commands2015 | Catalog::Commands2018 | Catalog::Commands2021 => {
+                Support::Unsupported
+            }
             Catalog::Commands2024 | Catalog::Commands2025 => Support::Supported,
             Catalog::Unknown => Support::Unknown,
         }

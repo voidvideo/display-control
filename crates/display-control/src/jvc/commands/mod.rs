@@ -1,5 +1,7 @@
 //! Named, validated commands selected from the acquired catalog.
 mod catalog;
+mod common;
+mod tone;
 use super::{Catalog, JvcProjector};
 use crate::{jvc_codec::Request, CommandEvidence, CommandReceipt, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -160,6 +162,49 @@ mod tests {
         assert!(contrast.decode(b"xyz!").is_err());
         assert!(contrast.encode(SettingValue::Choice("20".into())).is_err());
         assert_eq!(catalog::commands(Catalog::Unknown, "unknown").len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn documented_families_have_unique_commands_and_constrained_choices() -> Result<()> {
+        for (catalog, identity) in [
+            (Catalog::Commands2015, "ILAFPJ -- XHP1"),
+            (Catalog::Commands2015, "ILAFPJ -- XHP3"),
+            (Catalog::Commands2018, "ILAFPJ -- A2B3"),
+            (Catalog::Commands2021, "ILAFPJ -- B5A3"),
+            (Catalog::Commands2024, "ILAFPJ -- D8A2"),
+            (Catalog::Commands2025, "ILAFPJ -- B8A1"),
+        ] {
+            let commands = catalog::commands(catalog, identity);
+            if matches!(
+                catalog,
+                Catalog::Commands2018 | Catalog::Commands2021 | Catalog::Commands2025
+            ) {
+                assert!(!commands.iter().any(|c| c.id == "installation_memory_save"));
+            }
+            let mut ids = std::collections::HashSet::new();
+            for command in commands {
+                assert!(ids.insert(command.id));
+                assert!(matches!(command.code.len(), 2 | 4));
+                if let Encoding::Choice { choices } = &command.encoding {
+                    assert!(!choices.is_empty());
+                    let mut names = std::collections::HashSet::new();
+                    let mut wires = std::collections::HashSet::new();
+                    for value in choices {
+                        assert!(names.insert(value.id));
+                        assert!(wires.insert(value.wire));
+                    }
+                }
+                if command.id == "color_temperature"
+                    && matches!(identity, "ILAFPJ -- A2B3" | "ILAFPJ -- B5A3")
+                {
+                    assert!(command
+                        .encode(SettingValue::Choice("custom_1".into()))
+                        .is_err());
+                    assert_eq!(command.encode(SettingValue::Choice("6500k".into()))?, b"02");
+                }
+            }
+        }
         Ok(())
     }
 }

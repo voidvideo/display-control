@@ -55,7 +55,9 @@ async fn search(
         .map_err(io_error)?;
     let endpoint = socket.local_addr().map_err(io_error)?;
     let query = format!("SEARCH * SDDP/1.0\r\nHost: \"{endpoint}\"\r\n\r\n");
-    let end = Instant::now() + window;
+    let end = Instant::now()
+        .checked_add(window)
+        .ok_or_else(|| Error::InvalidArgument("discovery window exceeds clock range".into()))?;
     timeout_at(end, socket.send_to(query.as_bytes(), destination))
         .await
         .map_err(|_| Error::Timeout {

@@ -183,6 +183,7 @@ impl PythonProjector {
                     match info.catalog() {
                         Catalog::Commands2015 => "commands2015",
                         Catalog::Commands2018 => "commands2018",
+                        Catalog::Commands2021 => "commands2021",
                         Catalog::Commands2024 => "commands2024",
                         Catalog::Commands2025 => "commands2025",
                         Catalog::Unknown => "unknown",
