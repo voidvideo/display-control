@@ -2,7 +2,9 @@
 
 Status: JVC D-ILA TCP power backend implemented from the external-control
 protocol documentation. Simulated-peer validation passed; physical hardware
-validation remains outstanding. See the [README](../README.md) for usage.
+validation remains outstanding. See the [README](../README.md) for usage and the
+[JVC revision research](jvc-versioning.md) for document versions, identity
+queries, authentication differences, and command compatibility.
 
 ## Protocol scope and test hardware
 
