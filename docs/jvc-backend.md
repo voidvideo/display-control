@@ -1,8 +1,8 @@
 # First JVC backend
 
 Status: JVC D-ILA backend implemented from the external-control
-protocol documentation. Simulated-peer validation passed; physical hardware
-validation remains outstanding. See the [README](../README.md) for usage and the
+protocol documentation. Simulated-peer validation and read-only hardware
+identity/standby checks passed; powered-on validation remains outstanding. See the [README](../README.md) for usage and the
 [JVC revision research](jvc-versioning.md) for document versions, identity
 queries, authentication differences, and command compatibility.
 
@@ -18,8 +18,8 @@ Explicit SHA-256 password authentication is now implemented. Future protocol
 differences should be represented by their documented behavior, not by naming
 one available test device as the backend profile.
 
-**DLA-X790R / DLA-RS540 is the available test-hardware context only.** Firmware
-and physical validation results have not yet been recorded. Its manuals provide
+**DLA-X790R / DLA-RS540 is the available test-hardware context only.** Read-only standby results are recorded in the
+[coverage reference](jvc-controls.md#standby-hardware-evidence); firmware remains deferred. Its manuals provide
 additional evidence for the shared protocol.
 
 ## Protocol evidence
@@ -31,7 +31,7 @@ conditions. The RS540 printed manual, p.69, identifies TCP port 20554 and serial
 settings of 19200 baud, eight data bits, no parity, and one stop bit.
 
 The remote-control guide documents per-command connection establishment.
-Physical testing will verify the implementation against the available hardware;
+Physical testing checks the implementation against the available hardware;
 that test does not define the protocol scope.
 
 The RS540 manual's serial communication examples provide initial codec fixtures:
@@ -142,8 +142,8 @@ The Rust transaction tests separately exercise framing and failure paths.
 
 | Question | Evidence / remaining work |
 | --- | --- |
-| Hardware | DLA-X790R / DLA-RS540 identified by user; record firmware, current availability, endpoint, and network-control configuration before a hardware test. |
-| Connection lifecycle | The vendor guide documents lifecycle and timing; verify closure and next-connection acceptance in hardware tests. |
+| Hardware | DLA-X790R / DLA-RS540 identified by user; standby identity XHS3 acquired; firmware still deferred. |
+| Connection lifecycle | The vendor guide documents lifecycle and timing; standby test reproduced immediate reconnect refusal and verified 750 ms spacing after closure. |
 | Authentication | The linked manuals document PJ_OK / PJREQ / PJACK. Reject PJ_NG / PJNAK explicitly; no automatic alternate handshake or retry. |
 | Power | Start with query and explicit on/standby targets. Preserve transitional states and unknown-value errors. |
 | Reply framing | Separate command acknowledgment from query response; handle fragmented TCP reads and retain exact evidence. |
@@ -159,8 +159,9 @@ The Rust transaction tests separately exercise framing and failure paths.
    explicit closure, and repeated commands using fresh connections.
 3. Rust, CLI and Python expose the same implementation. Installed-wheel tests
    confirm Python cancellation releases the socket and invalidates the handle.
-4. Still pending: a physical power query, recording firmware and next-connection
-   acceptance. Power changes require an intentional hardware test run.
+4. Physical standby power queries and sequential connections passed with the
+   [documented spacing](jvc-controls.md#standby-hardware-evidence). Firmware and
+   power changes still require an intentional powered-on hardware test.
 5. `open()` now acquires identity, power, and available firmware before returning
    a ready handle; explicit refresh repeats acquisition. Catalog mappings resolve
    the documented power-on sequence value.

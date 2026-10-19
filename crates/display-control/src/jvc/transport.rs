@@ -10,6 +10,9 @@ use tokio::{
 
 const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(5);
 const COMMAND_SEND_DEADLINE: Duration = Duration::from_secs(5);
+// pyjvcprojector spaces reconnections by 750 ms. Verified against XHS3 in
+// standby: immediate reconnect after MD is refused; this interval permits PW.
+const TCP_RELEASE_INTERVAL: Duration = Duration::from_millis(750);
 
 /// The socket is local so every exit, including cancellation, releases it.
 pub(super) async fn exchange(
@@ -29,6 +32,11 @@ pub(super) async fn exchange(
                 .shutdown()
                 .await
                 .map_err(|source| transport_error(source, Transmission::Completed))?;
+            drop(socket);
+            // Release the socket before waiting. Completion includes the device's
+            // release interval, so the next acquisition/command can connect.
+            // No connection or command is retried during this interval.
+            tokio::time::sleep(TCP_RELEASE_INTERVAL).await;
             Ok(result)
         }
         #[cfg(feature = "serial")]

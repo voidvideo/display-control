@@ -9,6 +9,44 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[tokio::test]
+async fn acquisition_releases_tcp_before_waiting_to_reconnect() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let peer = tokio::spawn(async move {
+        let (mut first, _) = listener.accept().await?;
+        handshake(&mut first).await?;
+        let mut command = [0; 6];
+        first.read_exact(&mut command).await?;
+        assert_eq!(&command, b"?\x89\x01MD\n");
+        first
+            .write_all(b"\x06\x89\x01MD\n@\x89\x01MDILAFPJ -- XHS3\n")
+            .await?;
+        eof(&mut first).await?;
+        let closed = tokio::time::Instant::now();
+        drop(first);
+        // A premature connection is a regression even if a permissive peer
+        // would accept it. Allow 50 ms for scheduling the observed EOF.
+        let (mut second, _) = listener.accept().await?;
+        assert!(closed.elapsed() >= Duration::from_millis(700));
+        handshake(&mut second).await?;
+        second.read_exact(&mut command).await?;
+        assert_eq!(&command, b"?\x89\x01PW\n");
+        second.write_all(b"\x06\x89\x01PW\n@\x89\x01PW0\n").await?;
+        eof(&mut second).await?;
+        Ok::<_, io::Error>(())
+    });
+    let device = JvcProjector::open(address).await?;
+    assert_eq!(device.information()?.identity(), "ILAFPJ -- XHS3");
+    assert_eq!(
+        device.information()?.catalog(),
+        display_control::jvc::Catalog::Unknown
+    );
+    peer.await??;
+    Ok(())
+}
+
 async fn fragmented(socket: &mut TcpStream, bytes: &[u8]) -> io::Result<()> {
     for byte in bytes {
         socket.write_all(&[*byte]).await?;

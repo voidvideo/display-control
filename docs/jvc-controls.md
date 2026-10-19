@@ -11,8 +11,8 @@ reference clients. Outline: coverage -> command values -> calibration -> sources
 
 The backend implements catalog-selected settings, TCP and serial transactions,
 SDDP discovery, and binary calibration transfers. Rust, Python and the CLI use
-the same backend. All validation to date uses simulated peers or Unix
-pseudoterminals; no physical projector has been validated.
+the same backend. Validation includes simulated peers, Unix pseudoterminals, and the bounded
+standby hardware checks recorded below. Powered-on controls remain unvalidated.
 
 ## Implemented operations
 
@@ -112,13 +112,35 @@ also contain stale hex rows; the ASCII identities corroborated by reference
 clients are used. Firmware response framing is discussed in
 [JVC revision notes](jvc-versioning.md).
 
+## Standby hardware evidence
+
+On 2026-10-19, the user-identified X790R/RS540 returned `ILAFPJ -- XHS3`
+from `MD` and `0` (standby) from `PW`. Plain authentication succeeded.
+A traced CLI acquisition completed the identity query, closed its connection,
+then received connection refusal on the immediately following power-query
+connection. Inserting 750 ms after closure allowed acquisition and a subsequent
+power query to complete. The patched CLI then passed direct `info` and
+`power-state` checks. No power-on, settings, firmware or calibration commands
+were sent; firmware acquisition remained deferred.
+
+Successful TCP transactions now close the socket and wait 750 ms before
+returning. This spacing is corroborated by the pinned Python client's connection
+interval and this hardware test, not a universal vendor minimum. The wait is
+outside the command-response deadline, applies to TCP only, and performs no
+retry. Cancellation during the wait invalidates the logical handle; the socket
+is already closed. Separate concurrent handles/processes are not coordinated.
+
+`XHS3` remains an unknown catalog until its generation mapping is established.
+Receiving its identity is not evidence for assigning a nearby command table.
+
 ## Remaining evidence and implementation gaps
 
-- Physical validation: authentication, identity/firmware response bytes, command
-  acceptance, cancellation/closure, timing and subsequent-connection acceptance.
+- Further physical validation: firmware responses, powered-on commands,
+  authentication variants, cancellation/error closure, timing across generations
+  and simultaneous-client behavior. Standby plain-authentication checks passed.
 - Windows runtime and packaging execution. Unix serial tests cannot certify
   Windows COM-port behavior.
-- Intermediate X-series identity/catalog mappings, including XHR/XHK. Their
+- Intermediate X-series identity/catalog mappings, including the observed XHS3 and XHR/XHK. Their
   names in reference clients do not prove the full command/parameter catalog.
 - Firmware-specific extensions beyond each referenced table. Later identities
   and unknown values remain explicit rather than being assigned a nearby catalog.

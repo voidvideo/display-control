@@ -6,7 +6,8 @@ bindings. LGPL-3.0-or-later.
 JVC supports catalog-selected picture and installation settings, power, TCP,
 RS-232, SDDP discovery, and binary gamma/alignment transfers. See the
 [coverage and evidence reference](docs/jvc-controls.md) for exact limits.
-Validation uses simulated peers and Unix pseudoterminals; physical-projector and
+Validation includes simulated peers, Unix pseudoterminals, and read-only TCP
+identity/standby queries on physical JVC hardware. Powered-on operation and
 Windows execution remain outstanding. Other brands remain planned.
 
 <!-- Brief: Developers integrating the first backend need runnable entry points
