@@ -57,7 +57,8 @@ also map `MD` responses to groups of devices, not one test projector.
 
 ## How the library should represent this
 
-This is the proposed mapping from the evidence, not an implemented subsystem:
+This is the mapping from the evidence. Identity acquisition and the initial
+power-state distinction are implemented; the full command catalog is not:
 
 - Keep one JVC backend and common framing/transport code. Do not require a retail
   model name just to send shared commands.
@@ -82,22 +83,26 @@ firmware versions to every catalog revision. Do not invent one from release date
 
 ## Consequences for the existing implementation
 
-The existing library implements the plain `PJREQ` handshake and common power
-frames. It currently rejects power value `3`. The 2025 table supplies evidence
-for a power-on transitional state in that catalog; the older reserved value must
-not be silently reinterpreted for all devices. Choosing the documented decoding
-semantics is part of the next compatibility implementation.
+The library implements the plain `PJREQ` handshake and common power frames.
+`open()` reads `MD`, checks power, and reads `IFSV` when on. Information is held
+by the returned display handle, refreshed only explicitly or by opening a new
+handle. Unknown identity remains explicit. Firmware while off is marked deferred.
 
-The current per-command socket lifecycle remains unchanged. The 2024 LAN spec's
-idle-disconnect rule is evidence for a different connection contract, not a
-reason to rewrite the existing lifecycle during this research task.
+The initial catalog mapping recognizes the documented XHP1/2/3, D8A1/2, and
+B8A1/2 identity payloads. It distinguishes reserved power value `3` in the older
+catalog from the power-on sequence in the newer catalogs. This mapping is source
+provenance for that semantic rule, not automatic selection of every feature in
+the latest firmware. Other identities still use common power frames and retain
+unknown support for the ambiguous value.
 
-Before implementing identity/version parsing, resolve the vendor's software
-response example: the 2025 document describes a six-byte value but illustrates
-an ACK header carrying data, whereas the general response framing uses `@`.
-Preserve this discrepancy as an evidence item rather than accepting both forms
-without a defined contract. Also verify firmware formatting: the Python parser
-and the newer PDF example use different conventions.
+The per-command socket lifecycle remains unchanged. No persistent connection or
+password-authenticated transport was introduced with identity acquisition.
+
+Firmware parsing follows the general `@` response framing and the pinned Python
+protocol implementation; it does not accept the ACK-with-data form illustrated
+in the inconsistent newer PDF example. It preserves the six-byte ASCII payload
+without interpreting version-number punctuation or padding. This path is tested
+against a simulator, with physical-projector confirmation still outstanding.
 
 ## Retrieved artifact provenance
 

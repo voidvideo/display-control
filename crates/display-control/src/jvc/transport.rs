@@ -1,8 +1,5 @@
 //! One TCP transaction, with no retained socket or automatic replay.
-use crate::{
-    jvc_codec::{decode_power_response, POWER_ACK},
-    Error, PowerState, Result, Transmission,
-};
+use crate::{jvc_codec::Request, Error, Result, Transmission};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -13,24 +10,18 @@ use tokio::{
 const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(5);
 const COMMAND_SEND_DEADLINE: Duration = Duration::from_secs(5);
 
-pub(super) enum ReplyKind {
-    Acknowledgment,
-    PowerState,
-}
-
 /// The socket is local so every exit, including cancellation, releases it.
 pub(super) async fn exchange(
     address: SocketAddr,
     deadline: Duration,
-    command: &[u8],
-    reply: ReplyKind,
-) -> Result<Option<PowerState>> {
+    request: Request,
+) -> Result<Vec<u8>> {
     let mut socket = connect(address, deadline).await?;
     authenticate(&mut socket).await?;
     let mut transmission = Transmission::NotAttempted;
     timeout(deadline, async {
-        send_command(&mut socket, command, &mut transmission).await?;
-        let state = read_reply(&mut socket, reply).await?;
+        send_command(&mut socket, request.frame(), &mut transmission).await?;
+        let state = read_reply(&mut socket, &request).await?;
         socket
             .shutdown()
             .await
@@ -98,25 +89,40 @@ async fn send_command(
     Ok(())
 }
 
-async fn read_reply(socket: &mut TcpStream, reply: ReplyKind) -> Result<Option<PowerState>> {
+async fn read_reply(socket: &mut TcpStream, request: &Request) -> Result<Vec<u8>> {
+    let code = request.code();
     let mut ack = [0; 6];
     socket
         .read_exact(&mut ack)
         .await
         .map_err(|source| transport_error(source, Transmission::Completed))?;
-    if ack != POWER_ACK {
-        return Err(malformed("invalid power acknowledgment"));
+    if ack != [6, 0x89, 1, code[0], code[1], 10] {
+        return Err(malformed("invalid command acknowledgment"));
     }
-    match reply {
-        ReplyKind::Acknowledgment => Ok(None),
-        ReplyKind::PowerState => {
-            let mut response = [0; 7];
-            socket
-                .read_exact(&mut response)
-                .await
-                .map_err(|source| transport_error(source, Transmission::Completed))?;
-            Ok(Some(decode_power_response(response)?))
+    let Some(limit) = request.response_limit() else {
+        return Ok(Vec::new());
+    };
+    let mut header = [0; 5];
+    socket
+        .read_exact(&mut header)
+        .await
+        .map_err(|source| transport_error(source, Transmission::Completed))?;
+    if header != [b'@', 0x89, 1, code[0], code[1]] {
+        return Err(malformed("invalid response header"));
+    }
+    let mut payload = Vec::new();
+    loop {
+        let byte = socket
+            .read_u8()
+            .await
+            .map_err(|source| transport_error(source, Transmission::Completed))?;
+        if byte == b'\n' {
+            return Ok(payload);
         }
+        if payload.len() == limit {
+            return Err(malformed("response exceeds command payload limit"));
+        }
+        payload.push(byte);
     }
 }
 

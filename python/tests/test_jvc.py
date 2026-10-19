@@ -1,4 +1,4 @@
-"""Exercise the installed native wheel against a loopback TCP peer."""
+"""Exercise open, information lifetime, and commands through the native wheel."""
 import asyncio
 import unittest
 from display_control import JvcProjector, DisplayControlError
@@ -12,17 +12,21 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         self.closed = asyncio.Queue()
         self.received = asyncio.Event()
         self.silent = False
+        self.firmware = b"030005"
+        self.power = b"1"
+        self.identity = b"ILAFPJ -- XHP3"
         self.tasks = set()
         self.server = await asyncio.start_server(self.peer, "127.0.0.1", 0)
         port = self.server.sockets[0].getsockname()[1]
-        self.device = JvcProjector(f"127.0.0.1:{port}")
+        self.address = f"127.0.0.1:{port}"
 
     async def asyncTearDown(self):
         self.server.close()
         await self.server.wait_closed()
-        for task in self.tasks:
+        tasks = list(self.tasks)
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         self.assertEqual(self.errors, [])
 
     async def peer(self, reader, writer):
@@ -39,9 +43,11 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
             self.commands.append(command)
             self.received.set()
             if not self.silent:
-                writer.write(b"\x06\x89\x01PW\n")
-                if command == b"?\x89\x01PW\n":
-                    writer.write(b"@\x89\x01PW1\n")
+                code = command[3:5]
+                writer.write(b"\x06\x89\x01" + code + b"\n")
+                if command[0:1] == b"?":
+                    payload = {b"MD": self.identity, b"PW": self.power, b"IF": self.firmware}[code]
+                    writer.write(b"@\x89\x01" + code + payload + b"\n")
                 await writer.drain()
             self.assertEqual(await reader.read(1), b"")
             await self.closed.put(True)
@@ -52,34 +58,101 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
             await writer.wait_closed()
             self.tasks.discard(task)
 
-    async def test_query_set_and_explicit_close(self):
-        self.assertEqual(await self.device.query_power_state(), "on")
-        await asyncio.wait_for(self.closed.get(), 2)
-        self.assertEqual(await self.device.set_power("standby"), "acknowledged")
-        await asyncio.wait_for(self.closed.get(), 2)
-        self.assertEqual(self.connections, 2)
-        self.assertEqual(self.commands, [b"?\x89\x01PW\n", b"!\x89\x01PW0\n"])
-        await self.device.close()
+    async def drain_closes(self, count):
+        for _ in range(count):
+            await asyncio.wait_for(self.closed.get(), 2)
+
+    async def test_open_once_query_set_and_explicit_close(self):
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
+        self.assertEqual(self.commands, [b"?\x89\x01MD\n", b"?\x89\x01PW\n", b"?\x89\x01IFSV\n"])
+        info = await device.information()
+        self.assertEqual(info["identity"], "ILAFPJ -- XHP3")
+        self.assertEqual(info["firmware_raw"], "030005")
+        self.assertEqual(info["firmware_status"], "available")
+        self.assertEqual(await device.query_power_state(), "on")
+        self.assertEqual(await device.set_power("standby"), "acknowledged")
+        await self.drain_closes(2)
+        self.assertEqual(self.connections, 5)
+        self.assertEqual(self.commands.count(b"?\x89\x01MD\n"), 1)
+        await device.close()
         with self.assertRaises(DisplayControlError) as caught:
-            await self.device.query_power_state()
+            await device.query_power_state()
         self.assertEqual(caught.exception.kind, "invalid_session")
 
+    async def test_standby_defers_firmware_until_explicit_refresh(self):
+        self.power = b"0"
+        self.identity = b"NEW UNKNOWN FAMILY"
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(2)
+        info = await device.information()
+        self.assertEqual(info["catalog"], "unknown")
+        self.assertEqual(info["firmware_status"], "deferred_until_power_on")
+        self.assertIsNone(info["firmware_raw"])
+        self.power = b"1"
+        await device.query_power_state()
+        await self.drain_closes(1)
+        self.assertEqual((await device.information())["firmware_status"], "deferred_until_power_on")
+        await device.refresh_information()
+        await self.drain_closes(3)
+        self.assertEqual((await device.information())["firmware_raw"], "030005")
+        self.assertEqual(self.commands.count(b"?\x89\x01MD\n"), 2)
+        await device.close()
+        reopened = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
+        self.assertEqual(self.commands.count(b"?\x89\x01MD\n"), 3)
+        await reopened.close()
+
     async def test_cancel_closes_socket_and_invalidates(self):
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
         self.silent = True
-        operation = asyncio.ensure_future(self.device.set_power("on"))
+        self.received.clear()
+        operation = asyncio.ensure_future(device.set_power("on"))
         await asyncio.wait_for(self.received.wait(), 2)
         operation.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await operation
-        await asyncio.wait_for(self.closed.get(), 2)
+        await self.drain_closes(1)
         with self.assertRaises(DisplayControlError) as caught:
-            await self.device.query_power_state()
+            await device.query_power_state()
         self.assertEqual(caught.exception.kind, "invalid_session")
-        self.assertEqual(self.connections, 1)
+        self.assertEqual(self.connections, 4)
 
-    async def test_arguments_are_checked_before_io(self):
+    async def test_cancel_open_never_sends_control(self):
+        self.silent = True
+        operation = asyncio.ensure_future(JvcProjector.open(self.address))
+        await asyncio.wait_for(self.received.wait(), 2)
+        operation.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await operation
+        await self.drain_closes(1)
+        self.assertEqual(self.commands, [b"?\x89\x01MD\n"])
+
+    async def test_failed_refresh_does_not_expose_old_information(self):
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
+        self.identity = b"bad\x01identity"
+        with self.assertRaises(DisplayControlError):
+            await device.refresh_information()
+        await self.drain_closes(1)
+        with self.assertRaises(DisplayControlError) as caught:
+            await device.information()
+        self.assertEqual(caught.exception.kind, "invalid_session")
+
+    async def test_bad_firmware_prevents_open_success(self):
+        self.firmware = b"bad"
+        with self.assertRaises(DisplayControlError) as caught:
+            await JvcProjector.open(self.address)
+        await self.drain_closes(3)
+        self.assertEqual(caught.exception.kind, "malformed_response")
+        self.assertTrue(all(command.startswith(b"?") for command in self.commands))
+
+    async def test_arguments_are_checked_before_control(self):
+        with self.assertRaises(TypeError):
+            JvcProjector(self.address)
+        device = await JvcProjector.open(self.address)
+        await self.drain_closes(3)
         with self.assertRaises(ValueError):
-            self.device.set_power("cooling")
-        with self.assertRaises(ValueError):
-            JvcProjector("bad-address")
-        self.assertEqual(self.connections, 0)
+            device.set_power("cooling")
+        self.assertEqual(self.connections, 3)

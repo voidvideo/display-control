@@ -161,7 +161,10 @@ The Rust transaction tests separately exercise framing and failure paths.
    confirm Python cancellation releases the socket and invalidates the handle.
 4. Still pending: a physical power query, recording firmware and next-connection
    acceptance. Power changes require an intentional hardware test run.
-5. Still planned: input, picture modes, and additional protocol-generation and capability catalogs.
+5. `open()` now acquires identity, power, and available firmware before returning
+   a ready handle; explicit refresh repeats acquisition. Catalog mappings resolve
+   the documented power-on sequence value.
+6. Still planned: input, picture modes, and additional protocol-generation and capability catalogs.
 
 The command set is not limited permanently to these first exchanges. Lens,
 installation, processing, and other supported controls remain in the broader

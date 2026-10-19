@@ -12,6 +12,7 @@ tokio = ["dep:tokio"]
 tcp = ["tokio"]
 
 [dependencies]
+serde.workspace = true
 display-control-core.workspace = true
 tokio = { workspace = true, optional = true }
 

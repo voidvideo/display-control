@@ -27,6 +27,30 @@ fn query_uses_tcp_and_outputs_json() -> Result<(), Box<dyn std::error::Error>> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     let peer = std::thread::spawn(move || -> std::io::Result<()> {
+        for (request, response) in [
+            (
+                &b"?\x89\x01MD\n"[..],
+                &b"\x06\x89\x01MD\n@\x89\x01MDILAFPJ -- XHP3\n"[..],
+            ),
+            (
+                &b"?\x89\x01PW\n"[..],
+                &b"\x06\x89\x01PW\n@\x89\x01PW0\n"[..],
+            ),
+        ] {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+            socket.write_all(b"PJ_OK")?;
+            let mut auth = [0; 5];
+            socket.read_exact(&mut auth)?;
+            assert_eq!(&auth, b"PJREQ");
+            socket.write_all(b"PJACK")?;
+            let mut cmd = vec![0; request.len()];
+            socket.read_exact(&mut cmd)?;
+            assert_eq!(cmd, request);
+            socket.write_all(response)?;
+            let mut byte = [0];
+            assert_eq!(socket.read(&mut byte)?, 0);
+        }
         let (mut socket, _) = listener.accept()?;
         socket.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
         socket.write_all(b"PJ_OK")?;

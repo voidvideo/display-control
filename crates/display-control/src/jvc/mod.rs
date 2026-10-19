@@ -1,66 +1,91 @@
-//! JVC D-ILA public API for the documented PJREQ/PJACK protocol.
-//!
-//! `transport` owns per-exchange TCP
-//! sockets, authentication, framing reads, and deadlines. Pure packet encoding
-//! and decoding live in `display_control_core::jvc_codec`.
+//! JVC D-ILA API. Open acquires information once; commands use fresh sockets.
+mod information;
+mod initialization;
 mod transport;
-
-use crate::jvc_codec::{encode_power_target, QUERY_POWER};
 use crate::{
-    CommandEvidence, CommandReceipt, DisplayBackend, Error, PowerState, PowerTarget, Result,
+    jvc_codec::Request, CommandEvidence, CommandReceipt, DisplayBackend, Error, PowerState,
+    PowerTarget, Result, Transmission,
 };
+pub use information::{Catalog, DeviceInformation, Firmware};
 use std::{net::SocketAddr, time::Duration};
-use transport::ReplyKind;
+use tokio::net::ToSocketAddrs;
 
-/// Logical device handle. Each operation owns and closes a fresh TCP socket.
-/// An interrupted or failed operation invalidates this handle. Construct a new
-/// handle to explicitly attempt another operation; commands are never replayed.
+/// Ready logical display handle, created only after read-only acquisition succeeds.
+/// Dropping a failed/cancelled operation invalidates the handle, without replay.
 pub struct JvcProjector {
     address: SocketAddr,
     deadline: Duration,
+    information: DeviceInformation,
     invalid: bool,
 }
 impl JvcProjector {
-    pub fn new(address: SocketAddr) -> Self {
-        Self {
-            address,
-            deadline: Duration::from_secs(5),
-            invalid: false,
-        }
+    /// Resolve an IP/hostname endpoint and acquire identity and available firmware.
+    /// DNS uses its first returned address, without trying alternatives on failure.
+    pub async fn open(endpoint: impl ToSocketAddrs) -> Result<Self> {
+        Self::open_with_timeout(endpoint, Duration::from_secs(5)).await
     }
-    /// Set the connect and command-response deadlines. Authentication remains
-    /// bounded by the vendor's shared five-second deadline.
-    pub fn with_timeout(mut self, deadline: Duration) -> Result<Self> {
+    pub async fn open_with_timeout(
+        endpoint: impl ToSocketAddrs,
+        deadline: Duration,
+    ) -> Result<Self> {
         if deadline.is_zero() {
             return Err(Error::InvalidArgument("timeout must be positive".into()));
         }
-        self.deadline = deadline;
-        Ok(self)
+        let address = tokio::time::timeout(deadline, tokio::net::lookup_host(endpoint))
+            .await
+            .map_err(|_| Error::Timeout {
+                transmission: Transmission::NotAttempted,
+            })?
+            .map_err(|source| Error::Transport {
+                transmission: Transmission::NotAttempted,
+                source,
+            })?
+            .next()
+            .ok_or_else(|| Error::InvalidArgument("endpoint resolved to no addresses".into()))?;
+        let information = initialization::acquire(address, deadline).await?;
+        Ok(Self {
+            address,
+            deadline,
+            information,
+            invalid: false,
+        })
     }
-    async fn exchange(&mut self, command: &[u8], reply: ReplyKind) -> Result<Option<PowerState>> {
-        if self.invalid {
-            return Err(Error::InvalidSession);
-        }
-        // Set before awaiting: dropping an in-flight future leaves this invalid.
+    /// Local snapshot only. Invalid handles do not expose stale information.
+    pub fn information(&self) -> Result<&DeviceInformation> {
+        self.check_valid()?;
+        Ok(&self.information)
+    }
+    /// Explicit read-only reacquisition, for example after firmware changes.
+    pub async fn refresh_information(&mut self) -> Result<()> {
+        self.check_valid()?;
         self.invalid = true;
-        let result = transport::exchange(self.address, self.deadline, command, reply).await;
-        if result.is_ok() {
-            self.invalid = false;
+        self.information = initialization::acquire(self.address, self.deadline).await?;
+        self.invalid = false;
+        Ok(())
+    }
+    fn check_valid(&self) -> Result<()> {
+        if self.invalid {
+            Err(Error::InvalidSession)
+        } else {
+            Ok(())
         }
-        result
+    }
+    async fn exchange(&mut self, request: Request) -> Result<Vec<u8>> {
+        self.check_valid()?;
+        self.invalid = true;
+        transport::exchange(self.address, self.deadline, request).await
     }
 }
 impl DisplayBackend for JvcProjector {
     async fn query_power_state(&mut self) -> Result<PowerState> {
-        self.exchange(QUERY_POWER, ReplyKind::PowerState)
-            .await?
-            .ok_or_else(|| Error::MalformedResponse {
-                reason: "missing power response".into(),
-            })
+        let response = self.exchange(Request::Power).await?;
+        let state = self.information.decode_power(&response)?;
+        self.invalid = false;
+        Ok(state)
     }
     async fn set_power(&mut self, target: PowerTarget) -> Result<CommandReceipt> {
-        let command = encode_power_target(target);
-        self.exchange(command, ReplyKind::Acknowledgment).await?;
+        self.exchange(Request::SetPower(target)).await?;
+        self.invalid = false;
         Ok(CommandReceipt::new(CommandEvidence::Acknowledged))
     }
     async fn close(&mut self) -> Result<()> {

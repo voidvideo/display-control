@@ -1,15 +1,21 @@
-from typing import Awaitable, Literal
+from typing import Awaitable, Literal, TypedDict
 
 __version__: str
-
 def backend_catalog() -> list[tuple[str, str, str]]: ...
-
 class DisplayControlError(Exception):
     kind: str
     transmission: Literal["not_attempted", "may_have_occurred", "completed"] | None
-
+class DeviceInformation(TypedDict):
+    identity: str
+    catalog: Literal["commands2015", "commands2024", "commands2025", "unknown"]
+    firmware_status: Literal["available", "deferred_until_power_on"]
+    firmware_raw: str | None
+    power_on_sequence_support: Literal["supported", "unsupported", "unknown"]
 class JvcProjector:
-    def __init__(self, address: str) -> None: ...
+    @staticmethod
+    def open(address: str) -> Awaitable[JvcProjector]: ...
+    def information(self) -> Awaitable[DeviceInformation]: ...
+    def refresh_information(self) -> Awaitable[None]: ...
     def query_power_state(self) -> Awaitable[Literal["standby", "on", "warming", "cooling", "fault"]]: ...
     def set_power(self, target: Literal["on", "standby"]) -> Awaitable[Literal["sent", "acknowledged", "confirmed"]]: ...
     def close(self) -> Awaitable[None]: ...

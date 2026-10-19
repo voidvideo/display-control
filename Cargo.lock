@@ -109,6 +109,7 @@ name = "display-control"
 version = "0.1.0-dev.1"
 dependencies = [
  "display-control-core",
+ "serde",
  "tokio",
 ]
 
