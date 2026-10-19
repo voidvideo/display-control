@@ -1,15 +1,17 @@
 //! One TCP transaction, with no retained socket or automatic replay.
-use super::connection::{Authentication, Connection};
+use super::{
+    connection::{Authentication, Connection},
+    transaction::transaction,
+};
 use crate::{jvc_codec::Request, Error, Result, Transmission};
 use std::{net::SocketAddr, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     time::timeout,
 };
 
 const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(5);
-const COMMAND_SEND_DEADLINE: Duration = Duration::from_secs(5);
 // pyjvcprojector spaces reconnections by 750 ms. Verified against XHS3 in
 // standby: immediate reconnect after MD is refused; this interval permits PW.
 const TCP_RELEASE_INTERVAL: Duration = Duration::from_millis(750);
@@ -24,21 +26,7 @@ pub(super) async fn exchange(
         Connection::Tcp {
             address,
             authentication,
-        } => {
-            let mut socket = connect(*address, deadline).await?;
-            authenticate(&mut socket, authentication).await?;
-            let result = transaction(&mut socket, deadline, request).await?;
-            socket
-                .shutdown()
-                .await
-                .map_err(|source| transport_error(source, Transmission::Completed))?;
-            drop(socket);
-            // Release the socket before waiting. Completion includes the device's
-            // release interval, so the next acquisition/command can connect.
-            // No connection or command is retried during this interval.
-            tokio::time::sleep(TCP_RELEASE_INTERVAL).await;
-            Ok(result)
-        }
+        } => tcp_exchange(*address, authentication, deadline, &request).await,
         #[cfg(feature = "serial")]
         Connection::Serial { port } => {
             use tokio_serial::SerialPortBuilderExt;
@@ -49,67 +37,85 @@ pub(super) async fn exchange(
                 .flow_control(tokio_serial::FlowControl::None)
                 .open_native_async()
                 .map_err(|source| transport_error(source.into(), Transmission::NotAttempted))?;
-            transaction(&mut stream, deadline, request).await
+            transaction(&mut stream, deadline, &request).await
         }
     }
 }
 
-async fn transaction<S: AsyncRead + AsyncWrite + Unpin>(
-    socket: &mut S,
-    deadline: Duration,
-    request: Request,
-) -> Result<Vec<u8>> {
-    let mut transmission = Transmission::NotAttempted;
-    timeout(deadline, async {
-        send_command(socket, &request.frame(), &mut transmission).await?;
-        let state = match &request {
-            Request::Binary {
-                code,
-                payload,
-                length,
-            } => {
-                read_ack(socket, *code).await?;
-                match payload {
-                    Some(data) => {
-                        send_command(socket, data, &mut transmission).await?;
-                        read_ack(socket, *code).await?;
-                        Vec::new()
-                    }
-                    None => {
-                        let mut data = vec![0; *length];
-                        socket
-                            .read_exact(&mut data)
-                            .await
-                            .map_err(|e| transport_error(e, Transmission::Completed))?;
-                        data
-                    }
-                }
-            }
-            Request::Power
-            | Request::SetPower(_)
-            | Request::Identity
-            | Request::Firmware
-            | Request::Command { .. } => read_reply(socket, &request).await?,
-        };
-        Ok(state)
-    })
-    .await
-    .map_err(|_| Error::Timeout { transmission })?
+// Each connected state owns its socket. Dropping this future at any await
+// closes that socket; no detached cleanup task or replay outlives the caller.
+enum TcpState {
+    Connect,
+    Greeting(TcpStream),
+    Authenticate(TcpStream),
+    Command(TcpStream),
+    Disconnect {
+        socket: TcpStream,
+        response: Vec<u8>,
+    },
+    Release(Vec<u8>),
+    Complete(Vec<u8>),
 }
 
-async fn connect(address: SocketAddr, deadline: Duration) -> Result<TcpStream> {
+async fn tcp_exchange(
+    address: SocketAddr,
+    authentication: &Authentication,
+    deadline: Duration,
+    request: &Request,
+) -> Result<Vec<u8>> {
+    let mut state = TcpState::Connect;
+    loop {
+        state = match state {
+            TcpState::Connect => {
+                let socket = timeout(deadline, TcpStream::connect(address))
+                    .await
+                    .map_err(|_| Error::Timeout {
+                        transmission: Transmission::NotAttempted,
+                    })?
+                    .map_err(|e| transport_error(e, Transmission::NotAttempted))?;
+                TcpState::Greeting(socket)
+            }
+            TcpState::Greeting(mut socket) => {
+                read_greeting(&mut socket, deadline).await?;
+                TcpState::Authenticate(socket)
+            }
+            TcpState::Authenticate(mut socket) => {
+                authenticate(&mut socket, authentication).await?;
+                TcpState::Command(socket)
+            }
+            TcpState::Command(mut socket) => {
+                let response = transaction(&mut socket, deadline, request).await?;
+                TcpState::Disconnect { socket, response }
+            }
+            TcpState::Disconnect {
+                mut socket,
+                response,
+            } => {
+                socket
+                    .shutdown()
+                    .await
+                    .map_err(|e| transport_error(e, Transmission::Completed))?;
+                drop(socket);
+                TcpState::Release(response)
+            }
+            TcpState::Release(response) => {
+                tokio::time::sleep(TCP_RELEASE_INTERVAL).await;
+                TcpState::Complete(response)
+            }
+            TcpState::Complete(response) => return Ok(response),
+        };
+    }
+}
+
+async fn read_greeting(socket: &mut TcpStream, deadline: Duration) -> Result<()> {
     let transmission = Transmission::NotAttempted;
-    let mut socket = timeout(deadline, TcpStream::connect(address))
-        .await
-        .map_err(|_| Error::Timeout { transmission })?
-        .map_err(|source| transport_error(source, transmission))?;
     let mut greeting = [0; 5];
     timeout(deadline, socket.read_exact(&mut greeting))
         .await
         .map_err(|_| Error::Timeout { transmission })?
         .map_err(|source| transport_error(source, transmission))?;
     match &greeting {
-        b"PJ_OK" => Ok(socket),
+        b"PJ_OK" => Ok(()),
         b"PJ_NG" => Err(Error::Authentication),
         _ => Err(malformed("expected PJ_OK")),
     }
@@ -138,75 +144,17 @@ async fn authenticate(socket: &mut TcpStream, authentication: &Authentication) -
     .map_err(|_| Error::Timeout { transmission })?
 }
 
-async fn send_command<S: AsyncWrite + Unpin>(
-    socket: &mut S,
-    command: &[u8],
-    transmission: &mut Transmission,
-) -> Result<()> {
-    *transmission = Transmission::MayHaveOccurred;
-    timeout(COMMAND_SEND_DEADLINE, socket.write_all(command))
-        .await
-        .map_err(|_| Error::Timeout {
-            transmission: *transmission,
-        })?
-        .map_err(|source| transport_error(source, *transmission))?;
-    *transmission = Transmission::Completed;
-    Ok(())
-}
-
-async fn read_reply<S: AsyncRead + Unpin>(socket: &mut S, request: &Request) -> Result<Vec<u8>> {
-    let code = request.code();
-    read_ack(socket, code).await?;
-    let Some(limit) = request.response_limit() else {
-        return Ok(Vec::new());
-    };
-    let mut header = [0; 5];
-    socket
-        .read_exact(&mut header)
-        .await
-        .map_err(|source| transport_error(source, Transmission::Completed))?;
-    if header != [b'@', 0x89, 1, code[0], code[1]] {
-        return Err(malformed("invalid response header"));
-    }
-    let mut payload = Vec::new();
-    loop {
-        let byte = socket
-            .read_u8()
-            .await
-            .map_err(|source| transport_error(source, Transmission::Completed))?;
-        if byte == b'\n' {
-            return Ok(payload);
-        }
-        if payload.len() == limit {
-            return Err(malformed("response exceeds command payload limit"));
-        }
-        payload.push(byte);
-    }
-}
-
-fn transport_error(source: std::io::Error, transmission: Transmission) -> Error {
+pub(super) fn transport_error(source: std::io::Error, transmission: Transmission) -> Error {
     Error::Transport {
         transmission,
         source,
     }
 }
 
-fn malformed(reason: &str) -> Error {
+pub(super) fn malformed(reason: &str) -> Error {
     Error::MalformedResponse {
         reason: reason.into(),
     }
-}
-
-async fn read_ack<S: AsyncRead + Unpin>(socket: &mut S, code: [u8; 2]) -> Result<()> {
-    let mut ack = [0; 6];
-    socket
-        .read_exact(&mut ack)
-        .await
-        .map_err(|source| transport_error(source, Transmission::Completed))?;
-    if ack != [6, 0x89, 1, code[0], code[1], 10] {
-        return Err(malformed("invalid command acknowledgment"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -262,7 +210,7 @@ mod tests {
             Ok::<_, std::io::Error>(())
         });
         assert_eq!(
-            transaction(&mut slave, Duration::from_secs(1), Request::Power).await?,
+            transaction(&mut slave, Duration::from_secs(1), &Request::Power).await?,
             b"1"
         );
         drop(slave);

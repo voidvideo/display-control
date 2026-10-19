@@ -11,6 +11,7 @@ pub mod discovery;
 mod initialization;
 #[cfg(feature = "serial")]
 pub mod serial;
+mod transaction;
 mod transport;
 use crate::{
     jvc_codec::Request, CommandEvidence, CommandReceipt, DisplayBackend, Error, PowerState,
