@@ -1,0 +1,165 @@
+//! Named, validated commands selected from the acquired catalog.
+mod catalog;
+use super::{Catalog, JvcProjector};
+use crate::{jvc_codec::Request, CommandEvidence, CommandReceipt, Error, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SettingValue {
+    Number(i16),
+    Choice(String),
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice {
+    pub id: &'static str,
+    pub wire: &'static str,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Encoding {
+    Choice { choices: Vec<Choice> },
+    Signed16,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandDescriptor {
+    pub id: &'static str,
+    pub code: &'static str,
+    pub readable: bool,
+    pub writable: bool,
+    pub encoding: Encoding,
+    pub catalog: Catalog,
+}
+impl CommandDescriptor {
+    fn limit(&self) -> usize {
+        match &self.encoding {
+            Encoding::Signed16 => 4,
+            Encoding::Choice { choices } => choices.iter().map(|v| v.wire.len()).max().unwrap_or(0),
+        }
+    }
+    fn encode(&self, value: SettingValue) -> Result<Vec<u8>> {
+        match (&self.encoding, value) {
+            (Encoding::Signed16, SettingValue::Number(n)) => {
+                Ok(format!("{:04X}", n as u16).into_bytes())
+            }
+            (Encoding::Choice { choices }, SettingValue::Choice(id)) => choices
+                .iter()
+                .find(|v| v.id == id)
+                .map(|v| v.wire.as_bytes().to_vec())
+                .ok_or_else(|| {
+                    Error::InvalidArgument(format!("invalid choice for {}: {id}", self.id))
+                }),
+            (Encoding::Signed16, SettingValue::Choice(_))
+            | (Encoding::Choice { .. }, SettingValue::Number(_)) => Err(Error::InvalidArgument(
+                format!("wrong value type for {}", self.id),
+            )),
+        }
+    }
+    fn decode(&self, data: &[u8]) -> Result<SettingValue> {
+        match &self.encoding {
+            Encoding::Signed16 => {
+                if data.len() != 4 || !data.iter().all(u8::is_ascii_hexdigit) {
+                    return Err(Error::MalformedResponse {
+                        reason: "expected four hexadecimal ASCII bytes".into(),
+                    });
+                }
+                let text = std::str::from_utf8(data).map_err(|e| Error::MalformedResponse {
+                    reason: e.to_string(),
+                })?;
+                let n = u16::from_str_radix(text, 16).map_err(|e| Error::MalformedResponse {
+                    reason: e.to_string(),
+                })?;
+                Ok(SettingValue::Number(n as i16))
+            }
+            Encoding::Choice { choices } => choices
+                .iter()
+                .find(|v| v.wire.as_bytes() == data)
+                .map(|v| SettingValue::Choice(v.id.into()))
+                .ok_or_else(|| Error::MalformedResponse {
+                    reason: format!("unknown {} response: {data:02X?}", self.id),
+                }),
+        }
+    }
+}
+impl JvcProjector {
+    /// Documented choices, not live state or proof that a setting is currently available.
+    pub fn commands(&self) -> Result<Vec<CommandDescriptor>> {
+        self.check_valid()?;
+        Ok(catalog::commands(
+            self.information.catalog(),
+            self.information.identity(),
+        ))
+    }
+    fn command(&self, id: &str) -> Result<CommandDescriptor> {
+        self.commands()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| {
+                Error::UnsupportedOperation(format!(
+                    "{id}: no command definition for acquired identity"
+                ))
+            })
+    }
+    pub async fn query_setting(&mut self, id: &str) -> Result<SettingValue> {
+        let command = self.command(id)?;
+        if !command.readable {
+            return Err(Error::UnsupportedOperation(format!("{id} is write-only")));
+        }
+        let response = self
+            .exchange(Request::Command {
+                code: [command.code.as_bytes()[0], command.code.as_bytes()[1]],
+                parameter: command.code.as_bytes()[2..].to_vec(),
+                data: None,
+                limit: command.limit(),
+            })
+            .await?;
+        let value = command.decode(&response)?;
+        self.invalid = false;
+        Ok(value)
+    }
+    pub async fn set_setting(&mut self, id: &str, value: SettingValue) -> Result<CommandReceipt> {
+        let command = self.command(id)?;
+        if !command.writable {
+            return Err(Error::UnsupportedOperation(format!("{id} is read-only")));
+        }
+        let data = command.encode(value)?;
+        self.exchange(Request::Command {
+            code: [command.code.as_bytes()[0], command.code.as_bytes()[1]],
+            parameter: command.code.as_bytes()[2..].to_vec(),
+            data: Some(data),
+            limit: 0,
+        })
+        .await?;
+        self.invalid = false;
+        Ok(CommandReceipt::new(CommandEvidence::Acknowledged))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalogs_preserve_conflicting_semantics_and_numeric_wire_values() -> Result<()> {
+        let old = catalog::commands(Catalog::Commands2015, "ILAFPJ -- XHP3");
+        let new = catalog::commands(Catalog::Commands2024, "ILAFPJ -- D8A1");
+        let find = |list: Vec<CommandDescriptor>, id| {
+            list.into_iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| Error::InvalidArgument("missing test descriptor".into()))
+        };
+        assert_eq!(
+            find(old.clone(), "mask")?.decode(b"1")?,
+            SettingValue::Choice("custom_2".into())
+        );
+        assert_eq!(
+            find(new, "mask")?.decode(b"1")?,
+            SettingValue::Choice("on".into())
+        );
+        let contrast = find(old, "contrast")?;
+        assert_eq!(contrast.encode(SettingValue::Number(-2))?, b"FFFE");
+        assert_eq!(contrast.decode(b"FFFD")?, SettingValue::Number(-3));
+        assert!(contrast.decode(b"xyz!").is_err());
+        assert!(contrast.encode(SettingValue::Choice("20".into())).is_err());
+        assert_eq!(catalog::commands(Catalog::Unknown, "unknown").len(), 2);
+        Ok(())
+    }
+}

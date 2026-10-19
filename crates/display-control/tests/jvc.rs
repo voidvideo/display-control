@@ -238,3 +238,57 @@ async fn authentication_has_a_deadline() -> TestResult {
     peer.await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn setting_commands_validate_before_io_and_use_catalog_framing() -> TestResult {
+    use display_control::jvc::SettingValue;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        acquisition(&listener).await?;
+        for (command, reply) in [
+            (&b"!\x89\x01PMPM01\n"[..], &b"\x06\x89\x01PM\n"[..]),
+            (
+                &b"?\x89\x01PMPM\n"[..],
+                &b"\x06\x89\x01PM\n@\x89\x01PM01\n"[..],
+            ),
+            (&b"!\x89\x01PMCNFFFE\n"[..], &b"\x06\x89\x01PM\n"[..]),
+        ] {
+            let (mut socket, _) = listener.accept().await?;
+            handshake(&mut socket).await?;
+            let mut received = vec![0; command.len()];
+            socket.read_exact(&mut received).await?;
+            assert_eq!(received, command);
+            fragmented(&mut socket, reply).await?;
+            eof(&mut socket).await?;
+        }
+        Ok::<_, io::Error>(())
+    });
+    let mut device = JvcProjector::open(address).await?;
+    assert!(device
+        .set_setting("picture_mode", SettingValue::Choice("invented".into()))
+        .await
+        .is_err());
+    assert!(device
+        .set_setting("signal_present", SettingValue::Choice("present".into()))
+        .await
+        .is_err());
+    assert!(device.query_setting("lens_memory_load").await.is_err());
+    let receipt = device
+        .set_setting("picture_mode", SettingValue::Choice("cinema".into()))
+        .await?;
+    assert_eq!(receipt.evidence(), CommandEvidence::Acknowledged);
+    assert_eq!(
+        device.query_setting("picture_mode").await?,
+        SettingValue::Choice("cinema".into())
+    );
+    assert_eq!(
+        device
+            .set_setting("contrast", SettingValue::Number(-2))
+            .await?
+            .evidence(),
+        CommandEvidence::Acknowledged
+    );
+    server.await??;
+    Ok(())
+}

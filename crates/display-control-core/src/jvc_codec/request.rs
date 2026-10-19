@@ -7,14 +7,35 @@ pub enum Request {
     SetPower(PowerTarget),
     Identity,
     Firmware,
+    Command {
+        code: [u8; 2],
+        parameter: Vec<u8>,
+        data: Option<Vec<u8>>,
+        limit: usize,
+    },
 }
 impl Request {
-    pub fn frame(&self) -> &'static [u8] {
+    pub fn frame(&self) -> Vec<u8> {
         match self {
-            Self::Power => QUERY_POWER,
-            Self::SetPower(target) => encode_power_target(*target),
-            Self::Identity => b"?\x89\x01MD\n",
-            Self::Firmware => b"?\x89\x01IFSV\n",
+            Self::Power => QUERY_POWER.to_vec(),
+            Self::SetPower(target) => encode_power_target(*target).to_vec(),
+            Self::Identity => b"?\x89\x01MD\n".to_vec(),
+            Self::Firmware => b"?\x89\x01IFSV\n".to_vec(),
+            Self::Command {
+                code,
+                parameter,
+                data,
+                ..
+            } => {
+                let mut bytes = vec![if data.is_some() { b'!' } else { b'?' }, 0x89, 1];
+                bytes.extend_from_slice(code);
+                bytes.extend_from_slice(parameter);
+                if let Some(data) = data {
+                    bytes.extend_from_slice(data);
+                }
+                bytes.push(b'\n');
+                bytes
+            }
         }
     }
     pub fn code(&self) -> [u8; 2] {
@@ -22,6 +43,7 @@ impl Request {
             Self::Power | Self::SetPower(_) => *b"PW",
             Self::Identity => *b"MD",
             Self::Firmware => *b"IF",
+            Self::Command { code, .. } => *code,
         }
     }
     pub fn response_limit(&self) -> Option<usize> {
@@ -30,6 +52,13 @@ impl Request {
             Self::Power => Some(1),
             Self::Identity => Some(64),
             Self::Firmware => Some(6),
+            Self::Command { data, limit, .. } => {
+                if data.is_some() {
+                    None
+                } else {
+                    Some(*limit)
+                }
+            }
         }
     }
 }

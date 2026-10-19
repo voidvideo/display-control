@@ -1,8 +1,11 @@
 //! JVC D-ILA API. Open acquires information once; commands use fresh sockets.
+mod commands;
 mod connection;
 mod information;
+pub use commands::{Choice, CommandDescriptor, Encoding, SettingValue};
 pub use connection::Authentication;
 use connection::Connection;
+pub mod discovery;
 mod initialization;
 mod transport;
 use crate::{

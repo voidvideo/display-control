@@ -53,7 +53,7 @@ async fn transaction<S: AsyncRead + AsyncWrite + Unpin>(
 ) -> Result<Vec<u8>> {
     let mut transmission = Transmission::NotAttempted;
     timeout(deadline, async {
-        send_command(socket, request.frame(), &mut transmission).await?;
+        send_command(socket, &request.frame(), &mut transmission).await?;
         let state = read_reply(socket, &request).await?;
         Ok(state)
     })
