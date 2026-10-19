@@ -1,5 +1,8 @@
 //! JVC D-ILA API. Open acquires information once; commands use fresh sockets.
+mod connection;
 mod information;
+pub use connection::Authentication;
+use connection::Connection;
 mod initialization;
 mod transport;
 use crate::{
@@ -7,13 +10,13 @@ use crate::{
     PowerTarget, Result, Transmission,
 };
 pub use information::{Catalog, DeviceInformation, Firmware};
-use std::{net::SocketAddr, time::Duration};
+use std::time::Duration;
 use tokio::net::ToSocketAddrs;
 
 /// Ready logical display handle, created only after read-only acquisition succeeds.
 /// Dropping a failed/cancelled operation invalidates the handle, without replay.
 pub struct JvcProjector {
-    address: SocketAddr,
+    connection: Connection,
     deadline: Duration,
     information: DeviceInformation,
     invalid: bool,
@@ -26,6 +29,14 @@ impl JvcProjector {
     }
     pub async fn open_with_timeout(
         endpoint: impl ToSocketAddrs,
+        deadline: Duration,
+    ) -> Result<Self> {
+        Self::open_authenticated(endpoint, Authentication::none(), deadline).await
+    }
+    /// Select the documented authentication scheme before identity acquisition.
+    pub async fn open_authenticated(
+        endpoint: impl ToSocketAddrs,
+        authentication: Authentication,
         deadline: Duration,
     ) -> Result<Self> {
         if deadline.is_zero() {
@@ -42,9 +53,24 @@ impl JvcProjector {
             })?
             .next()
             .ok_or_else(|| Error::InvalidArgument("endpoint resolved to no addresses".into()))?;
-        let information = initialization::acquire(address, deadline).await?;
-        Ok(Self {
+        let connection = Connection::Tcp {
             address,
+            authentication,
+        };
+        Self::open_connection(connection, deadline).await
+    }
+    #[cfg(feature = "serial")]
+    /// Open JVC RS-232 at 19200 baud, 8N1, no flow control.
+    pub async fn open_serial(port: impl Into<String>, deadline: Duration) -> Result<Self> {
+        Self::open_connection(Connection::Serial { port: port.into() }, deadline).await
+    }
+    async fn open_connection(connection: Connection, deadline: Duration) -> Result<Self> {
+        if deadline.is_zero() {
+            return Err(Error::InvalidArgument("timeout must be positive".into()));
+        }
+        let information = initialization::acquire(&connection, deadline).await?;
+        Ok(Self {
+            connection,
             deadline,
             information,
             invalid: false,
@@ -59,7 +85,7 @@ impl JvcProjector {
     pub async fn refresh_information(&mut self) -> Result<()> {
         self.check_valid()?;
         self.invalid = true;
-        self.information = initialization::acquire(self.address, self.deadline).await?;
+        self.information = initialization::acquire(&self.connection, self.deadline).await?;
         self.invalid = false;
         Ok(())
     }
@@ -73,7 +99,7 @@ impl JvcProjector {
     async fn exchange(&mut self, request: Request) -> Result<Vec<u8>> {
         self.check_valid()?;
         self.invalid = true;
-        transport::exchange(self.address, self.deadline, request).await
+        transport::exchange(&self.connection, self.deadline, request).await
     }
 }
 impl DisplayBackend for JvcProjector {

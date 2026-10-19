@@ -9,10 +9,13 @@ publish = false
 [features]
 default = []
 tokio = ["dep:tokio"]
-tcp = ["tokio"]
+tcp = ["tokio", "dep:sha2"]
+serial = ["tcp", "dep:tokio-serial"]
 
 [dependencies]
 serde.workspace = true
+sha2 = { version = "0.10", optional = true }
+tokio-serial = { version = "5.5", default-features = false, optional = true }
 display-control-core.workspace = true
 tokio = { workspace = true, optional = true }
 
