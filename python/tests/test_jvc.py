@@ -14,6 +14,7 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         self.closed = asyncio.Queue()
         self.received = asyncio.Event()
         self.silent = False
+        self.silent_queries = False
         self.firmware = b"030005"
         self.power = b"1"
         self.identity = b"ILAFPJ -- XHP3"
@@ -44,7 +45,7 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
             command = await reader.readline()
             self.commands.append(command)
             self.received.set()
-            if not self.silent:
+            if not self.silent and not (self.silent_queries and command.startswith(b"?")):
                 code = command[3:5]
                 writer.write(b"\x06\x89\x01" + code + b"\n")
                 if command == b"?\x89\x01GG\n":
@@ -69,6 +70,38 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
     async def drain_closes(self, count):
         for _ in range(count):
             await asyncio.wait_for(self.closed.get(), 2)
+
+    async def test_explicit_authentication_requires_matching_credentials(self):
+        for args in [dict(authentication="sha256"), dict(authentication="padded"),
+                     dict(authentication="none", password="12345678"), dict(authentication="invalid")]:
+            with self.assertRaises(ValueError):
+                await JvcProjector.open(self.address, **args)
+        self.assertEqual(self.connections, 0)
+
+    async def test_unknown_identity_padded_auth_and_verified_setting(self):
+        self.identity = b"ILAFPJ -- XHS3"
+        self.power = b"0"
+        self.authentication = b"PJREQ_12345678\0\0"
+        device = await JvcProjector.open(self.address, password="12345678", authentication="padded")
+        self.assertEqual((await device.information())["catalog"], "unknown")
+        result = await device.set_setting("picture_mode", "cinema", verify=True)
+        self.assertEqual(result["evidence"], "confirmed")
+        self.setting_payload = b"03"
+        with self.assertRaises(DisplayControlError) as caught:
+            await device.set_setting("picture_mode", "cinema", verify=True)
+        self.assertEqual(caught.exception.kind, "verification_failed")
+        self.assertEqual(self.commands[-4:], [b"!\x89\x01PMPM01\n", b"?\x89\x01PMPM\n"] * 2)
+        self.silent_queries = True
+        before = len(self.commands)
+        with self.assertRaises(DisplayControlError) as caught:
+            await device.set_setting("picture_mode", "cinema", verify=True)
+        self.assertEqual(caught.exception.kind, "timeout")
+        self.assertEqual(caught.exception.transmission, "completed")
+        self.assertEqual(len(self.commands), before + 2)
+        with self.assertRaises(DisplayControlError) as caught:
+            await device.information()
+        self.assertEqual(caught.exception.kind, "invalid_session")
+        await device.close()
 
     async def test_open_once_query_set_and_explicit_close(self):
         device = await JvcProjector.open(self.address)
@@ -188,6 +221,7 @@ class JvcTest(unittest.IsolatedAsyncioTestCase):
         await self.drain_closes(4)
 
     async def test_binary_gamma_api(self):
+        self.identity = b"ILAFPJ -- XHS3"
         device = await JvcProjector.open(self.address)
         table = await device.query_gamma("green")
         self.assertEqual(len(table), 256)

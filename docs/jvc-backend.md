@@ -14,7 +14,7 @@ generations and documented command capabilities define compatibility; the
 projector available for testing does not define the specification.
 
 The implemented authentication exchange is `PJ_OK` / `PJREQ` / `PJACK`.
-Explicit SHA-256 password authentication is now implemented. Future protocol
+Explicit padded-password and SHA-256 authentication are implemented. Future protocol
 differences should be represented by their documented behavior, not by naming
 one available test device as the backend profile.
 

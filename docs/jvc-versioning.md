@@ -96,7 +96,7 @@ the latest firmware. Other identities still use common power frames and retain
 unknown support for the ambiguous value.
 
 The per-command socket lifecycle remains unchanged. The expanded backend adds
-explicit SHA-256 authentication and RS-232 without retaining idle TCP sockets.
+explicit padded-password/SHA-256 authentication and RS-232 without retaining idle TCP sockets.
 
 Firmware parsing follows the general `@` response framing and the pinned Python
 protocol implementation; it does not accept the ACK-with-data form illustrated

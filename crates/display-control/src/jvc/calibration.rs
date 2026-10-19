@@ -1,5 +1,5 @@
 //! Fixed-length binary transfers, separate from LF-delimited setting replies.
-use super::{Catalog, JvcProjector};
+use super::JvcProjector;
 use crate::{jvc_codec::Request, CommandEvidence, CommandReceipt, Error, Result};
 #[derive(Debug, Clone, Copy)]
 pub enum GammaChannel {
@@ -30,22 +30,9 @@ impl AlignmentChannel {
     }
 }
 impl JvcProjector {
-    fn calibration_supported(&self) -> Result<()> {
-        self.check_valid()?;
-        match self.information.catalog() {
-            Catalog::Commands2015
-            | Catalog::Commands2021
-            | Catalog::Commands2018
-            | Catalog::Commands2024
-            | Catalog::Commands2025 => Ok(()),
-            Catalog::Unknown => Err(Error::UnsupportedOperation(
-                "binary calibration has no acquired catalog definition".into(),
-            )),
-        }
-    }
     /// Read 256 little-endian entries from the currently selected custom gamma bank.
     pub async fn query_gamma(&mut self, channel: GammaChannel) -> Result<[u16; 256]> {
-        self.calibration_supported()?;
+        self.check_valid()?;
         let data = self
             .exchange(Request::Binary {
                 code: channel.code(),
@@ -66,7 +53,7 @@ impl JvcProjector {
         channel: GammaChannel,
         table: &[u16; 256],
     ) -> Result<CommandReceipt> {
-        self.calibration_supported()?;
+        self.check_valid()?;
         let payload = table.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.exchange(Request::Binary {
             code: channel.code(),
@@ -79,7 +66,7 @@ impl JvcProjector {
     }
     /// Returns the exact 256-byte zone block, including reserved bytes.
     pub async fn query_alignment(&mut self, channel: AlignmentChannel) -> Result<[u8; 256]> {
-        self.calibration_supported()?;
+        self.check_valid()?;
         let data = self
             .exchange(Request::Binary {
                 code: channel.code(),
@@ -100,7 +87,7 @@ impl JvcProjector {
         channel: AlignmentChannel,
         block: &[u8; 256],
     ) -> Result<CommandReceipt> {
-        self.calibration_supported()?;
+        self.check_valid()?;
         if !block[..242]
             .iter()
             .all(|v| (-31..=31).contains(&(*v as i8)))

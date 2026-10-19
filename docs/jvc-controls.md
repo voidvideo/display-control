@@ -27,15 +27,18 @@ standby hardware checks recorded below. Powered-on controls remain unvalidated.
 | Information | Identity, firmware, signal presence, resolution, frequency, light-source hours, and additional HDR metadata where catalogued. |
 | Remote | Explicit 16-bit vendor remote-code pass-through, encoded as four uppercase hex digits. Key semantics come from the device's remote-code document. |
 | Calibration | Gamma read/write: 256 little-endian `u16` entries. Panel-zone read/write: exact 256-byte block. Writes consume both acknowledgments. |
-| TCP authentication | Plain `PJREQ`, or explicitly selected SHA-256 password authentication. No authentication negotiation or automatic retries. |
+| TCP authentication | Plain `PJREQ`, explicitly selected NUL-padded plaintext, or SHA-256 password authentication. No authentication negotiation or automatic retries. |
 | Serial | 19200 baud, eight data bits, no parity, one stop bit, no flow control. Same command codecs, without the LAN handshake. Port enumeration does not probe devices. |
 | Discovery | One SDDP search on a caller-selected IPv4 interface, bounded reply collection, JVC candidates and rejected-packet diagnostics. No control connection is opened. |
 
 `commands()` describes the settings available in the acquired reference catalog.
 It is not a claim that every setting is usable in the current picture mode or
 installed firmware. Documented mode dependencies remain device-enforced. An
-unrecognised identity retains shared power, input and signal operations; it does
-not acquire a guessed generation catalog.
+unrecognised identity can use shared settings (including contrast, brightness,
+input and the shared picture-mode choices) and fixed-format binary calibration.
+It does not acquire a guessed generation catalog. Generation-dependent encodings,
+such as gamma selection and mask choices, still require a definition. Listing a
+command describes its encoding, not proof that the connected device supports it.
 
 ## Command values and results
 
@@ -51,8 +54,12 @@ the documented scaling explicitly. Mask edges and calibration gains remain
 vendor adjustment units.
 
 A setter returns an acknowledgment receipt, not a claim that a motor stopped,
-a picture mode finished switching, or the device applied a value. Query the
-setting separately when confirmation is required. Unknown response values and
+a picture mode finished switching, or the device applied a value. Use Rust `set_setting_verified`, Python `set_setting(..., verify=True)`, or CLI
+`set` / `set-number` with `--verify` to write once and read once. Matching readback
+returns `confirmed`; a mismatch returns `VerificationFailed` (Python kind
+`verification_failed`) and leaves the handle usable. This confirms the reported
+setting, not completion of mechanical movement. Write-only commands cannot be
+verified and are rejected before sending. No polling or replay is performed. Unknown response values and
 malformed replies are errors. Invalid local choices and read/write violations
 fail before command I/O and leave the handle usable; an exchange failure or
 cancellation invalidates it.
@@ -100,6 +107,7 @@ no complete firmware-to-feature threshold map has been established.
 
 Additional evidence:
 
+- [2021 JVC LAN specification v1.1, pp. 5–6](https://www.avsforum.com/attachments/ilafpj2021_lanconnection_spec_en-pdf.3593222/): `PJREQ_` plus an 8–10 character ASCII password padded with NUL bytes to ten bytes. `PJ_NG` reports busy/unavailable (`DeviceUnavailable`, Python `device_unavailable`); `PJNAK` reports authentication rejection. A command timeout is not evidence that a command is unsupported.
 - [2024 JVC LAN specification](https://www.jvc.com/content/dam/jvc/usa/projectors/installers-calibrators/LANconnection_spec_2024_EN.pdf): SHA-256 of password bytes followed by `JVCKWPJ`, sent as `PJREQ_` plus 64 ASCII hex digits. Password API accepts 8–10 printable non-space ASCII bytes and adds no implicit padding.
 - [Pinned pyjvcprojector](https://github.com/iloveicedgreentea/pyjvcprojector/tree/a484707413a5f240c725d3cd5e9ed2772594075d): identity aliases and two-byte color-temperature/gamma encoders. Its automatic authentication switching is not adopted.
 - [Pinned Arve reference](https://github.com/arvehj/jvcprojectortools/tree/2361e5e569ec7a75407b42fff2934fa69de21fd1): older one-byte temperature/gamma encodings, signed numeric encoding, and binary transfers. No implementation source was copied.
@@ -144,9 +152,6 @@ Receiving its identity is not evidence for assigning a nearby command table.
   names in reference clients do not prove the full command/parameter catalog.
 - Firmware-specific extensions beyond each referenced table. Later identities
   and unknown values remain explicit rather than being assigned a nearby catalog.
-- Legacy padded-password authentication. The Python client implements it, but
-  its padding and automatic alternate-authentication behavior differ from the
-  newer published contract; this API currently implements plain or SHA-256 only.
 - Name editing, calibrator strings, named remote-key catalogs, network
   configuration, ISF data blocks, and other specialised commands not yet exposed.
   Their framing, availability and side effects need separate fixtures and APIs.

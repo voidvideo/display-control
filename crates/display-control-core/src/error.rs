@@ -18,6 +18,14 @@ pub enum Error {
     UnsupportedOperation(String),
     #[error("unsupported transport: {0}")]
     UnsupportedTransport(String),
+    #[error("device is busy or unavailable")]
+    DeviceUnavailable,
+    #[error("setting {setting} was acknowledged but readback differs: expected {expected}, observed {observed}")]
+    VerificationFailed {
+        setting: String,
+        expected: String,
+        observed: String,
+    },
     #[error("authentication rejected")]
     Authentication,
     #[error("device rejected command: {code}")]

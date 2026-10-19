@@ -112,7 +112,7 @@ impl JvcProjector {
             .find(|c| c.id == id)
             .ok_or_else(|| {
                 Error::UnsupportedOperation(format!(
-                    "{id}: no command definition for acquired identity"
+                    "{id}: command encoding is not defined for this identity"
                 ))
             })
     }
@@ -133,6 +133,31 @@ impl JvcProjector {
         self.invalid = false;
         Ok(value)
     }
+    /// Set once, then read once. ACK alone never counts as confirmation.
+    /// Mismatch is an observable failure; neither the write nor read is retried.
+    pub async fn set_setting_verified(
+        &mut self,
+        id: &str,
+        value: SettingValue,
+    ) -> Result<CommandReceipt> {
+        let command = self.command(id)?;
+        if !command.readable {
+            return Err(Error::UnsupportedOperation(format!(
+                "{id} cannot be read back"
+            )));
+        }
+        let _acknowledged = self.set_setting(id, value.clone()).await?;
+        let observed = self.query_setting(id).await?;
+        if observed != value {
+            return Err(Error::VerificationFailed {
+                setting: id.into(),
+                expected: format!("{value:?}"),
+                observed: format!("{observed:?}"),
+            });
+        }
+        Ok(CommandReceipt::new(CommandEvidence::Confirmed))
+    }
+
     pub async fn set_setting(&mut self, id: &str, value: SettingValue) -> Result<CommandReceipt> {
         let command = self.command(id)?;
         if !command.writable {
@@ -175,7 +200,17 @@ mod tests {
         assert_eq!(contrast.decode(b"FFFD")?, SettingValue::Number(-3));
         assert!(contrast.decode(b"xyz!").is_err());
         assert!(contrast.encode(SettingValue::Choice("20".into())).is_err());
-        assert_eq!(catalog::commands(Catalog::Unknown, "unknown").len(), 2);
+        let shared = catalog::commands(Catalog::Unknown, "unknown");
+        assert_eq!(
+            find(shared.clone(), "contrast")?.encode(SettingValue::Number(-2))?,
+            b"FFFE"
+        );
+        assert_eq!(
+            find(shared.clone(), "picture_mode")?.encode(SettingValue::Choice("user_1".into()))?,
+            b"0C"
+        );
+        assert!(find(shared.clone(), "mask").is_err());
+        assert!(find(shared, "color_temperature").is_err());
         Ok(())
     }
 

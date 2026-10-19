@@ -15,15 +15,26 @@ pub(crate) struct PythonProjector {
 #[pymethods]
 impl PythonProjector {
     #[staticmethod]
-    #[pyo3(signature = (address, *, password=None))]
+    #[pyo3(signature = (address, *, password=None, authentication=None))]
     fn open<'py>(
         py: Python<'py>,
         address: String,
         password: Option<String>,
+        authentication: Option<&str>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let authentication = match password {
-            Some(value) => Authentication::sha256(&value).map_err(python_error)?,
-            None => Authentication::none(),
+        let authentication = match (password, authentication) {
+            (Some(value), None | Some("sha256")) => {
+                Authentication::sha256(&value).map_err(python_error)?
+            }
+            (Some(value), Some("padded")) => {
+                Authentication::padded(&value).map_err(python_error)?
+            }
+            (None, None | Some("none")) => Authentication::none(),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "use sha256 or padded with a password, or none without a password",
+                ))
+            }
         };
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let projector = RustProjector::open_authenticated(
@@ -69,11 +80,13 @@ impl PythonProjector {
             super::json_value(&value)
         })
     }
+    #[pyo3(signature = (setting, value, *, verify=false))]
     fn set_setting<'py>(
         &self,
         py: Python<'py>,
         setting: String,
         value: &Bound<'py, PyAny>,
+        verify: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         let value = if value.is_instance_of::<pyo3::types::PyBool>() {
             return Err(PyValueError::new_err(
@@ -90,12 +103,13 @@ impl PythonProjector {
         };
         let device = self.device.clone();
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
-            let receipt = device
-                .lock()
-                .await
-                .set_setting(&setting, value)
-                .await
-                .map_err(python_error)?;
+            let mut device = device.lock().await;
+            let receipt = if verify {
+                device.set_setting_verified(&setting, value).await
+            } else {
+                device.set_setting(&setting, value).await
+            }
+            .map_err(python_error)?;
             super::json_value(&receipt)
         })
     }

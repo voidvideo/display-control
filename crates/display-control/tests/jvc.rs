@@ -202,10 +202,12 @@ async fn authentication_rejection_closes_without_command() -> TestResult {
             socket.write_all(token).await?;
             eof(&mut socket).await
         });
-        assert!(matches!(
-            JvcProjector::open(address).await,
-            Err(Error::Authentication)
-        ));
+        let result = JvcProjector::open(address).await;
+        match token {
+            b"PJ_NG" => assert!(matches!(result, Err(Error::DeviceUnavailable))),
+            b"PJNAK" => assert!(matches!(result, Err(Error::Authentication))),
+            _ => unreachable!(),
+        }
         peer.await??;
     }
     Ok(())
@@ -312,6 +314,10 @@ async fn setting_commands_validate_before_io_and_use_catalog_framing() -> TestRe
         .await
         .is_err());
     assert!(device.query_setting("lens_memory_load").await.is_err());
+    assert!(device
+        .set_setting_verified("lens_memory_load", SettingValue::Choice("1".into()))
+        .await
+        .is_err());
     let receipt = device
         .set_setting("picture_mode", SettingValue::Choice("cinema".into()))
         .await?;
@@ -374,5 +380,113 @@ async fn binary_gamma_preserves_newlines_and_requires_second_ack() -> TestResult
         CommandEvidence::Acknowledged
     );
     server.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn busy_is_distinct_from_authentication_and_never_sends_a_command() -> TestResult {
+    for greeting in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let peer = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            if !greeting {
+                socket.write_all(b"PJ_OK").await?;
+                let mut auth = [0; 5];
+                socket.read_exact(&mut auth).await?;
+                assert_eq!(&auth, b"PJREQ");
+            }
+            socket.write_all(b"PJ_NG").await?;
+            eof(&mut socket).await?;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                    .await
+                    .is_err()
+            );
+            Ok::<_, io::Error>(())
+        });
+        assert!(matches!(
+            JvcProjector::open(address).await,
+            Err(Error::DeviceUnavailable)
+        ));
+        peer.await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_identity_can_verify_shared_settings_without_claiming_a_catalog() -> TestResult {
+    use display_control::jvc::{Authentication, Catalog, SettingValue};
+    // Literal authentication fixtures from the 2021 ten-byte password contract.
+    for (password, auth) in [
+        ("12345678", b"PJREQ_12345678\0\0"),
+        ("123456789", b"PJREQ_123456789\0"),
+        ("1234567890", b"PJREQ_1234567890"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let peer = tokio::spawn(async move {
+            for (command, response) in [
+                (
+                    &b"?\x89\x01MD\n"[..],
+                    &b"\x06\x89\x01MD\n@\x89\x01MDILAFPJ -- XHS3\n"[..],
+                ),
+                (
+                    &b"?\x89\x01PW\n"[..],
+                    &b"\x06\x89\x01PW\n@\x89\x01PW0\n"[..],
+                ),
+                (&b"!\x89\x01PMPM0C\n"[..], &b"\x06\x89\x01PM\n"[..]),
+                (
+                    &b"?\x89\x01PMPM\n"[..],
+                    &b"\x06\x89\x01PM\n@\x89\x01PM0C\n"[..],
+                ),
+                (&b"!\x89\x01PMCN0002\n"[..], &b"\x06\x89\x01PM\n"[..]),
+                (
+                    &b"?\x89\x01PMCN\n"[..],
+                    &b"\x06\x89\x01PM\n@\x89\x01PM0001\n"[..],
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().await?;
+                socket.write_all(b"PJ_OK").await?;
+                let mut received = [0; 16];
+                socket.read_exact(&mut received).await?;
+                assert_eq!(&received, auth);
+                socket.write_all(b"PJACK").await?;
+                let mut received = vec![0; command.len()];
+                socket.read_exact(&mut received).await?;
+                assert_eq!(received, command);
+                fragmented(&mut socket, response).await?;
+                eof(&mut socket).await?;
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_secs(1), listener.accept())
+                    .await
+                    .is_err()
+            );
+            Ok::<_, io::Error>(())
+        });
+        let mut device = JvcProjector::open_authenticated(
+            address,
+            Authentication::padded(password)?,
+            Duration::from_secs(1),
+        )
+        .await?;
+        assert_eq!(device.information()?.catalog(), Catalog::Unknown);
+        // Ambiguous generation encoding is still an explicit local error.
+        assert!(device
+            .set_setting("gamma", SettingValue::Choice("custom_1".into()))
+            .await
+            .is_err());
+        let receipt = device
+            .set_setting_verified("picture_mode", SettingValue::Choice("user_1".into()))
+            .await?;
+        assert_eq!(receipt.evidence(), CommandEvidence::Confirmed);
+        assert!(
+            matches!(device.set_setting_verified("contrast", SettingValue::Number(2)).await,
+            Err(Error::VerificationFailed { observed, .. }) if observed == "Number(1)")
+        );
+        assert!(device.information().is_ok());
+        peer.await??;
+    }
     Ok(())
 }

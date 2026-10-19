@@ -31,12 +31,19 @@ enum Command {
         /// RS-232 port at 19200 baud, 8N1, no flow control.
         #[arg(long, conflicts_with = "password_file")]
         serial: Option<String>,
-        /// Select SHA-256 authentication; file contains the password (one optional final newline).
+        /// Password file (one optional final newline); SHA-256 unless --authentication is specified.
         #[arg(long, requires = "address")]
         password_file: Option<PathBuf>,
+        #[arg(long, value_enum, requires = "password_file")]
+        authentication: Option<PasswordAuthentication>,
         #[command(subcommand)]
         action: Action,
     },
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum PasswordAuthentication {
+    Sha256,
+    Padded,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Color {
@@ -104,11 +111,15 @@ enum Action {
     Set {
         setting: String,
         value: String,
+        #[arg(long)]
+        verify: bool,
     },
     /// Set a signed numeric value; device-specific adjustment limits still apply.
     SetNumber {
         setting: String,
         value: i16,
+        #[arg(long)]
+        verify: bool,
     },
 }
 fn main() -> ExitCode {
@@ -138,6 +149,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     address,
                     serial,
                     password_file,
+                    authentication,
                     action,
                 } => {
                     let mut device = match (address, serial) {
@@ -145,12 +157,18 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                             let auth = match password_file {
                                 Some(path) => {
                                     let password = std::fs::read_to_string(path)?;
-                                    Authentication::sha256(
-                                        password
-                                            .strip_suffix("\r\n")
-                                            .or_else(|| password.strip_suffix('\n'))
-                                            .unwrap_or(&password),
-                                    )?
+                                    let password = password
+                                        .strip_suffix("\r\n")
+                                        .or_else(|| password.strip_suffix('\n'))
+                                        .unwrap_or(&password);
+                                    match authentication.unwrap_or(PasswordAuthentication::Sha256) {
+                                        PasswordAuthentication::Sha256 => {
+                                            Authentication::sha256(password)?
+                                        }
+                                        PasswordAuthentication::Padded => {
+                                            Authentication::padded(password)?
+                                        }
+                                    }
                                 }
                                 None => Authentication::none(),
                             };
@@ -208,16 +226,32 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         Action::Get { setting } => {
                             Ok(serde_json::to_value(device.query_setting(&setting).await?)?)
                         }
-                        Action::Set { setting, value } => Ok(serde_json::to_value(
-                            device
-                                .set_setting(&setting, SettingValue::Choice(value))
-                                .await?,
-                        )?),
-                        Action::SetNumber { setting, value } => Ok(serde_json::to_value(
-                            device
-                                .set_setting(&setting, SettingValue::Number(value))
-                                .await?,
-                        )?),
+                        Action::Set {
+                            setting,
+                            value,
+                            verify,
+                        } => {
+                            let value = SettingValue::Choice(value);
+                            let receipt = if verify {
+                                device.set_setting_verified(&setting, value).await?
+                            } else {
+                                device.set_setting(&setting, value).await?
+                            };
+                            Ok(serde_json::to_value(receipt)?)
+                        }
+                        Action::SetNumber {
+                            setting,
+                            value,
+                            verify,
+                        } => {
+                            let value = SettingValue::Number(value);
+                            let receipt = if verify {
+                                device.set_setting_verified(&setting, value).await?
+                            } else {
+                                device.set_setting(&setting, value).await?
+                            };
+                            Ok(serde_json::to_value(receipt)?)
+                        }
                         Action::State => Ok::<_, Box<dyn std::error::Error>>(serde_json::to_value(
                             device.query_power_state().await?,
                         )?),

@@ -138,7 +138,7 @@ in Rust; authentication and command transmission retain their five-second upper
 bounds. Open performs several transactions, so this is not a total-open timeout.
 
 ECO Mode must be Off for standby LAN control on equipment with that setting.
-The [JVC protocol notes](docs/jvc-backend.md) link the vendor evidence. Select plain or SHA-256 authentication explicitly. Discovery is a separate operation and never opens a control handle.
+The [JVC protocol notes](docs/jvc-backend.md) link the vendor evidence. Select plain, padded-password, or SHA-256 authentication explicitly. Discovery is a separate operation and never opens a control handle.
 
 ## Settings, serial and discovery
 
@@ -163,6 +163,18 @@ Rust accepts `open_authenticated(endpoint, Authentication::sha256(password)?,
 Duration::from_secs(5)).await?`. The CLI reads the password from a file with
 `--password-file path`; one final line ending is removed. Authentication is
 selected before information acquisition, never inferred from an identity query.
+For the 2021 plaintext protocol, use `Authentication::padded(password)?`, Python
+`open(address, password=password, authentication="padded")`, or CLI
+`--password-file path --authentication padded`. Passwords are padded to ten bytes;
+no alternate authentication scheme is attempted. Omitting a password keeps plain
+`PJREQ`, including for the X790R.
+
+For optional readback verification, Rust offers `set_setting_verified`;
+Python accepts `await projector.set_setting("picture_mode", "user_1", verify=True)`;
+the CLI accepts `set picture_mode user_1 --verify`. Matching readback returns
+`confirmed`; mismatch is an explicit verification error. See the
+[command result contract](docs/jvc-controls.md#command-values-and-results).
+
 
 Enable the Rust `serial` feature for `JvcProjector::open_serial("COM3",
 Duration::from_secs(5)).await?`. Python exposes `await JvcProjector.open_serial("COM3")`.

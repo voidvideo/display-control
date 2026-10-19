@@ -6,6 +6,8 @@ pub(crate) fn python_error(error: Error) -> PyErr {
         Error::InvalidArgument(_) => ("invalid_argument", None),
         Error::UnsupportedOperation(_) => ("unsupported_operation", None),
         Error::UnsupportedTransport(_) => ("unsupported_transport", None),
+        Error::DeviceUnavailable => ("device_unavailable", None),
+        Error::VerificationFailed { .. } => ("verification_failed", None),
         Error::Authentication => ("authentication", None),
         Error::DeviceRejected { .. } => ("device_rejected", None),
         Error::Timeout { transmission } => ("timeout", Some(*transmission)),

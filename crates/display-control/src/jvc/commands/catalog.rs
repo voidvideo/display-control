@@ -28,10 +28,21 @@ pub(super) fn commands(catalog: Catalog, identity: &str) -> Vec<CommandDescripto
         false,
         choices("absent=0 present=1"),
     );
+    super::common::add(&mut add);
     if catalog == Catalog::Unknown {
+        // Shared wire values are usable without claiming device support or
+        // assigning this identity to another generation's catalog.
+        add(
+            "picture_mode",
+            "PMPM",
+            true,
+            true,
+            choices(
+                "cinema=01 natural=03 user_1=0C user_2=0D user_3=0E user_4=0F user_5=10 user_6=11",
+            ),
+        );
         return out;
     }
-    super::common::add(&mut add);
     super::tone::add(catalog, identity, &mut add);
     match catalog {
         Catalog::Commands2015 => {

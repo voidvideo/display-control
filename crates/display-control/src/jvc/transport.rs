@@ -116,7 +116,7 @@ async fn read_greeting(socket: &mut TcpStream, deadline: Duration) -> Result<()>
         .map_err(|source| transport_error(source, transmission))?;
     match &greeting {
         b"PJ_OK" => Ok(()),
-        b"PJ_NG" => Err(Error::Authentication),
+        b"PJ_NG" => Err(Error::DeviceUnavailable),
         _ => Err(malformed("expected PJ_OK")),
     }
 }
@@ -136,7 +136,8 @@ async fn authenticate(socket: &mut TcpStream, authentication: &Authentication) -
             .map_err(|source| transport_error(source, transmission))?;
         match &reply {
             b"PJACK" => Ok(()),
-            b"PJNAK" | b"PJ_NG" => Err(Error::Authentication),
+            b"PJNAK" => Err(Error::Authentication),
+            b"PJ_NG" => Err(Error::DeviceUnavailable),
             _ => Err(malformed("expected PJACK")),
         }
     })

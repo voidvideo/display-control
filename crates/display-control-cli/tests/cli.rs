@@ -77,3 +77,59 @@ fn query_uses_tcp_and_outputs_json() -> Result<(), Box<dyn std::error::Error>> {
     peer.join().map_err(|_| "peer panicked")??;
     Ok(())
 }
+
+#[test]
+fn verified_setting_reports_confirmation_for_unknown_identity(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let peer = std::thread::spawn(move || -> std::io::Result<()> {
+        for (command, reply) in [
+            (
+                &b"?\x89\x01MD\n"[..],
+                &b"\x06\x89\x01MD\n@\x89\x01MDILAFPJ -- XHS3\n"[..],
+            ),
+            (
+                &b"?\x89\x01PW\n"[..],
+                &b"\x06\x89\x01PW\n@\x89\x01PW0\n"[..],
+            ),
+            (&b"!\x89\x01PMCN0002\n"[..], &b"\x06\x89\x01PM\n"[..]),
+            (
+                &b"?\x89\x01PMCN\n"[..],
+                &b"\x06\x89\x01PM\n@\x89\x01PM0002\n"[..],
+            ),
+        ] {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+            socket.write_all(b"PJ_OK")?;
+            let mut auth = [0; 5];
+            socket.read_exact(&mut auth)?;
+            assert_eq!(&auth, b"PJREQ");
+            socket.write_all(b"PJACK")?;
+            let mut received = vec![0; command.len()];
+            socket.read_exact(&mut received)?;
+            assert_eq!(received, command);
+            socket.write_all(reply)?;
+            let mut end = [0];
+            assert_eq!(socket.read(&mut end)?, 0);
+        }
+        Ok(())
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_display-control"))
+        .args([
+            "jvc",
+            "--address",
+            &address.to_string(),
+            "set-number",
+            "contrast",
+            "2",
+            "--verify",
+        ])
+        .output()?;
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["evidence"], "confirmed");
+    peer.join().map_err(|_| "peer panicked")??;
+    Ok(())
+}
