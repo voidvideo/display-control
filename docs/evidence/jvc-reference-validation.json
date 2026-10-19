@@ -1,0 +1,82 @@
+{
+  "validation": "loopback reference-client behavior; not hardware validation",
+  "revisions": {
+    "bezmi": "c2baa0923c14a5126ee790b1784a262359ff519b",
+    "pyjvc": "a484707413a5f240c725d3cd5e9ed2772594075d"
+  },
+  "bezmi": {
+    "power_values_0_to_4": [
+      "standby",
+      "lamp_on",
+      "cooling",
+      "reserved",
+      "emergency"
+    ],
+    "connections": 6,
+    "client_eof_count": 6,
+    "commands": [
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 2,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 3,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 4,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 5,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 6,
+        "hex": "2189015057310a"
+      }
+    ]
+  },
+  "pyjvc": {
+    "power_values_0_to_4": [
+      "standby",
+      "on",
+      "cooling",
+      "warming",
+      "error"
+    ],
+    "connections": 1,
+    "client_eof_count": 1,
+    "idle_disconnect_seconds_in_source": 2,
+    "commands": [
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 1,
+        "hex": "3f890150570a"
+      },
+      {
+        "connection": 1,
+        "hex": "2189015057310a"
+      }
+    ]
+  }
+}

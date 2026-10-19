@@ -1,0 +1,21 @@
+[package]
+name = "display-control-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line adapter for display-control"
+publish = false
+
+[[bin]]
+name = "display-control"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+display-control = { workspace = true, features = ["tcp"] }
+tokio.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+
+[lints]
+workspace = true

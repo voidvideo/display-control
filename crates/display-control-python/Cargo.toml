@@ -1,0 +1,31 @@
+[package]
+name = "display-control-python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Python adapter for display-control"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+display-control = { workspace = true, features = ["tokio", "tcp"] }
+pyo3.workspace = true
+pyo3-async-runtimes.workspace = true
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies.tokio]
+workspace = true
+features = ["sync"]

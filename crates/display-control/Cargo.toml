@@ -1,0 +1,26 @@
+[package]
+name = "display-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Display control library, beginning with projector protocols"
+publish = false
+
+[features]
+default = []
+tokio = ["dep:tokio"]
+tcp = ["tokio"]
+
+[dependencies]
+display-control-core.workspace = true
+tokio = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "sync", "test-util"] }
+
+[[example]]
+name = "jvc_power"
+required-features = ["tcp"]

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "display-control"
+dynamic = ["version"]
+requires-python = ">=3.10"
+description = "Display control library, beginning with projector protocols"
+readme = "README.md"
+license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.LESSER"]
+
+[tool.maturin]
+manifest-path = "crates/display-control-python/Cargo.toml"
+python-source = "python"
+module-name = "display_control._native"
+features = ["extension-module"]

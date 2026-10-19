@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/display-control-core", "crates/display-control", "crates/display-control-cli", "crates/display-control-python"]
+default-members = ["crates/display-control-core", "crates/display-control", "crates/display-control-cli"]
+
+[workspace.package]
+version = "0.1.0-dev.1"
+edition = "2021"
+license = "LGPL-3.0-or-later"
+
+[workspace.dependencies]
+display-control-core = { path = "crates/display-control-core", version = "0.1.0-dev.1" }
+display-control = { path = "crates/display-control", version = "0.1.0-dev.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "io-util"] }
+pyo3 = "0.29"
+pyo3-async-runtimes = { version = "0.29", features = ["tokio-runtime"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+wildcard_enum_match_arm = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
