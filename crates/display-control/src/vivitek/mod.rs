@@ -78,7 +78,7 @@ impl VivitekProjector {
             .ok_or_else(|| Error::InvalidArgument("endpoint resolved to no addresses".into()))?;
         let frame = Request::Firmware.frame(id)?;
         let firmware =
-            vivitek_codec::decode_text(&transport::exchange(address, deadline, &frame).await?)?;
+            vivitek_codec::decode_firmware(&transport::exchange(address, deadline, &frame).await?)?;
         Ok(Self {
             address,
             id,
@@ -99,7 +99,7 @@ impl VivitekProjector {
 
     pub async fn refresh_information(&mut self) -> Result<()> {
         let response = self.exchange(Request::Firmware).await?;
-        self.information.firmware = vivitek_codec::decode_text(&response)?;
+        self.information.firmware = vivitek_codec::decode_firmware(&response)?;
         self.invalid = false;
         Ok(())
     }

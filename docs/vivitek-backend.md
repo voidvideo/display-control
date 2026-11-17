@@ -93,9 +93,16 @@ shows bytes for `0318`. Tests assert the documented ASCII frame
 
 Loopback tests cover fragmented responses, Telnet option negotiation, command
 echoes, device rejection, invalid values, session invalidation, and exact
-command frames. Physical DH4665Z-BK validation remains outstanding. In
-particular, physical validation must confirm firmware response formatting and
-whether all firmware versions close port-23 connections cleanly after each
-command.
+command frames.
+
+A physical DH4665Z-BK on firmware `LX186-L95VV-P01` was identified through
+PJLink as a Vivitek `DH4661Z` 1080p platform. Native port-23 reads confirmed
+system status and light mode. This firmware returns its version as bare ASCII
+instead of the manual's documented `P<value>` form, so the firmware decoder
+accepts both forms. It rejected the documented image-control reads during the
+validation session; those controls remain implemented from the vendor table
+but are not yet hardware-confirmed. Validation must still establish whether
+that rejection depends on the active source or display state, and whether all
+firmware versions close port-23 connections cleanly after each command.
 
 Vendor reference: [Vivitek D4000 Laser user manual](https://production.vivitek-api.hws7.nl/files/download/784/Vivitek%20User%20Manual%20D4000%20Laser%20English.pdf).

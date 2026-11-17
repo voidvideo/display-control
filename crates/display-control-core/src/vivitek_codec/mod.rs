@@ -239,6 +239,27 @@ pub fn decode_text(reply: &[u8]) -> Result<String> {
     String::from_utf8(value.to_vec()).map_err(|_| malformed("response is not UTF-8"))
 }
 
+/// Decode a firmware-version response.
+///
+/// The D4000 manual specifies the usual `P<value>` reply, while firmware
+/// `LX186-L95VV-P01` on a physical DH4665Z-BK/DH4661Z platform returns the
+/// version as bare ASCII. Accept both forms for this command only.
+pub fn decode_firmware(reply: &[u8]) -> Result<String> {
+    let value = match reply.split_first() {
+        Some((&b'P', value)) if !value.is_empty() => value,
+        Some((&b'F', _)) => return Err(Error::DeviceRejected { code: "F".into() }),
+        Some(_) => reply,
+        None => return Err(malformed("firmware response is empty")),
+    };
+    if !value
+        .iter()
+        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
+    {
+        return Err(malformed("firmware response is not printable ASCII"));
+    }
+    String::from_utf8(value.to_vec()).map_err(|_| malformed("firmware response is not UTF-8"))
+}
+
 pub fn decode_number(reply: &[u8]) -> Result<u32> {
     let value = value(reply)?;
     let text =
@@ -372,6 +393,21 @@ mod tests {
         assert!(matches!(
             decode_number(b"F"),
             Err(Error::DeviceRejected { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn firmware_accepts_documented_and_hardware_observed_replies() -> Result<()> {
+        assert_eq!(decode_firmware(b"P1.2.3")?, "1.2.3");
+        assert_eq!(decode_firmware(b"LX186-L95VV-P01 ")?, "LX186-L95VV-P01 ");
+        assert!(matches!(
+            decode_firmware(b"F"),
+            Err(Error::DeviceRejected { .. })
+        ));
+        assert!(matches!(
+            decode_firmware(b"LX186\0"),
+            Err(Error::MalformedResponse { .. })
         ));
         Ok(())
     }
