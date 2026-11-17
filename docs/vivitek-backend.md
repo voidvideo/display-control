@@ -76,9 +76,9 @@ from 25 through 100 and describes it as a way to match the brightness of
 multiple projectors.
 
 The documented native command set can select `LightMode::Custom`, but it does
-not include a command that changes the Custom Light percentage. The backend
-therefore uses the percentage already stored in the projector. Set that
-percentage through the OSD before remote selection.
+not include a command that changes the Custom Light level. The backend
+therefore uses the level already stored in the projector. Set that level
+through the OSD before remote selection.
 
 The native command set also does not document a Brilliant Color command. The
 backend does not automate the OSD or use undocumented HTTP endpoints for that

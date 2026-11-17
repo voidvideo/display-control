@@ -181,9 +181,9 @@ impl VivitekProjector {
         Ok(value)
     }
 
-    /// Select a light mode. Selecting `Custom` uses the percentage already
+    /// Select a light mode. Selecting `Custom` uses the level already
     /// stored by the projector; the vendor protocol does not document a command
-    /// that changes the Custom Light percentage.
+    /// that changes the Custom Light level.
     pub async fn set_light_mode(&mut self, value: LightMode) -> Result<CommandReceipt> {
         self.set(Request::SetLightMode(value)).await
     }
