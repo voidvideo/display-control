@@ -1,14 +1,16 @@
 # display-control
 
-A Rust display-control library with a JVC D-ILA backend, CLI and async Python
-bindings. LGPL-3.0-or-later.
+A Rust display-control library with JVC D-ILA and Vivitek DH4665Z-BK backends.
+The CLI and async Python bindings currently expose JVC. LGPL-3.0-or-later.
 
 JVC supports catalog-selected picture and installation settings, power, TCP,
 RS-232, SDDP discovery, and binary gamma/alignment transfers. See the
 [coverage and evidence reference](docs/jvc-controls.md) for exact limits.
-Validation includes simulated peers, Unix pseudoterminals, and read-only TCP
+JVC validation includes simulated peers, Unix pseudoterminals, and read-only TCP
 identity/standby queries on physical JVC hardware. Powered-on operation and
-Windows execution remain outstanding. Other brands remain planned.
+Windows execution remain outstanding. The Vivitek backend has simulated-peer
+validation; physical DH4665Z-BK validation remains outstanding. Other brands
+remain planned.
 
 <!-- Brief: Developers integrating the first backend need runnable entry points
 and precise outcome/lifecycle semantics. Goal: use the implemented JVC API.
@@ -46,6 +48,22 @@ dependency; the TCP backend uses the application's Tokio runtime.
 
 A compiled query example is available with
 `cargo run -p display-control --features tcp --example jvc_power -- 192.168.1.20:20554`.
+
+The Vivitek backend uses the model's native TCP/Telnet protocol on port 23:
+
+```rust
+use display_control::{vivitek::{LightMode, VivitekProjector}, DisplayBackend};
+
+let mut projector = VivitekProjector::open("192.168.1.21:23").await?;
+println!("{:?}", projector.query_power_state().await?);
+projector.set_light_mode(LightMode::Custom).await?;
+projector.close().await?;
+```
+
+See the [Vivitek backend reference](docs/vivitek-backend.md) for supported
+controls, Custom Light behavior, network prerequisites, and validation limits.
+Run the read-only example with
+`cargo run -p display-control --features tcp --example vivitek_power -- 192.168.1.21:23`.
 
 ## Use the CLI
 

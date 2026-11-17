@@ -23,3 +23,4 @@ pub use id::{InputId, LensMemoryId, PictureModeId};
 pub use model::*;
 
 pub mod jvc_codec;
+pub mod vivitek_codec;

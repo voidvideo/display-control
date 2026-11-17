@@ -28,3 +28,7 @@ tokio = { workspace = true, features = ["macros", "sync", "test-util"] }
 [[example]]
 name = "jvc_power"
 required-features = ["tcp"]
+
+[[example]]
+name = "vivitek_power"
+required-features = ["tcp"]
