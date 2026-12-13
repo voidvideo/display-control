@@ -3,8 +3,12 @@ name = "display-control-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "hardware-support"]
+readme = "../../README.md"
 description = "Command-line adapter for display-control"
-publish = false
 
 [[bin]]
 name = "display-control"

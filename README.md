@@ -20,11 +20,11 @@ Excludes: future API catalog and detailed protocol research (linked below). -->
 
 ## Use from Rust
 
-In a sibling application, add the library and Tokio:
+Add the library and Tokio:
 
 ```toml
 [dependencies]
-display-control = { path = "../display-control/crates/display-control", features = ["tcp"] }
+display-control = { version = "0.1", features = ["tcp"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "io-util"] }
 ```
 
@@ -252,6 +252,8 @@ Never turn unknown protocol values into known states or replay a command
 implicitly. Keep socket lifetime and timing in the driver and preserve failure
 and cancellation semantics in adapters.
 
-All packages remain `publish = false`; no registry package or remote repository
-has been created. Upstream dependencies retain their own licenses. See
-COPYING.LESSER and COPYING for this project's license.
+`display-control-core`, `display-control`, and `display-control-cli` are published
+from `https://github.com/voidvideo/display-control`. `display-control-python`
+remains unpublished on crates.io (built with `maturin`). Upstream dependencies
+retain their own licenses. See COPYING.LESSER and COPYING for this project's
+license.

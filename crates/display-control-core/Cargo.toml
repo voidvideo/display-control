@@ -3,8 +3,12 @@ name = "display-control-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories = ["hardware-support", "network-programming"]
+readme = "../../README.md"
 description = "Runtime-independent contracts for display-control"
-publish = false
 
 [dependencies]
 serde.workspace = true

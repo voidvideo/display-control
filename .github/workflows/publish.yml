@@ -1,0 +1,92 @@
+name: Publish Crates
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run cargo publish --dry-run without uploading"
+        type: boolean
+        default: false
+      use_trusted_publishing:
+        description: "Use crates.io OIDC Trusted Publishing instead of CRATES_IO_TOKEN secret (requires crates to already exist on crates.io)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: display-control-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          WS_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [ "$TAG_VERSION" != "$WS_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match Cargo.toml workspace version ($WS_VERSION)"
+            exit 1
+          fi
+
+      - name: Validate workspace before publishing
+        run: |
+          cargo fmt --all --check
+          cargo test --workspace --all-features --locked --exclude display-control-python
+          cargo clippy --workspace --all-targets --all-features --locked --exclude display-control-python -- -D warnings
+          cargo doc --workspace --no-deps --locked --exclude display-control-python
+
+      - name: Select crates.io authentication mode
+        id: auth_mode
+        env:
+          HAS_SECRET_TOKEN: ${{ secrets.CRATES_IO_TOKEN != '' }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          FORCE_OIDC: ${{ inputs.use_trusted_publishing == true }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "mode=dry_run" >> "$GITHUB_OUTPUT"
+          elif [ "$FORCE_OIDC" = "true" ] || [ "$HAS_SECRET_TOKEN" != "true" ]; then
+            echo "mode=oidc" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=token" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate with crates.io Trusted Publishing
+        id: crates_auth
+        if: steps.auth_mode.outputs.mode == 'oidc'
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish workspace crates to crates.io
+        env:
+          AUTH_MODE: ${{ steps.auth_mode.outputs.mode }}
+          TOKEN_FROM_SECRET: ${{ secrets.CRATES_IO_TOKEN }}
+          TOKEN_FROM_OIDC: ${{ steps.crates_auth.outputs.token }}
+        run: |
+          if [ "$AUTH_MODE" = "dry_run" ]; then
+            cargo publish --workspace --locked --dry-run
+            exit 0
+          fi
+          if [ "$AUTH_MODE" = "oidc" ]; then
+            export CARGO_REGISTRY_TOKEN="$TOKEN_FROM_OIDC"
+          else
+            export CARGO_REGISTRY_TOKEN="$TOKEN_FROM_SECRET"
+          fi
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "::error::No crates.io token available. Configure CRATES_IO_TOKEN (required for first publish) or Trusted Publishing."
+            exit 1
+          fi
+          cargo publish --workspace --locked
