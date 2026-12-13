@@ -42,20 +42,10 @@ pub(super) async fn exchange(
     }
 }
 
-// Each connected state owns its socket. Dropping this future at any await
-// closes that socket; no detached cleanup task or replay outlives the caller.
-enum TcpState {
-    Connect,
-    Greeting(TcpStream),
-    Authenticate(TcpStream),
-    Command(TcpStream),
-    Disconnect {
-        socket: TcpStream,
-        response: Vec<u8>,
-    },
-    Release(Vec<u8>),
-    Complete(Vec<u8>),
-}
+// Five-second projector inactivity timeout plus one second for scheduling/network
+// delay. This is separate from the command timeout: a reply is not proof that
+// the projector has released its TCP session.
+const TCP_CLOSE_DEADLINE: Duration = Duration::from_secs(6);
 
 async fn tcp_exchange(
     address: SocketAddr,
@@ -63,48 +53,59 @@ async fn tcp_exchange(
     deadline: Duration,
     request: &Request,
 ) -> Result<Vec<u8>> {
-    let mut state = TcpState::Connect;
-    loop {
-        state = match state {
-            TcpState::Connect => {
-                let socket = timeout(deadline, TcpStream::connect(address))
-                    .await
-                    .map_err(|_| Error::Timeout {
-                        transmission: Transmission::NotAttempted,
-                    })?
-                    .map_err(|e| transport_error(e, Transmission::NotAttempted))?;
-                TcpState::Greeting(socket)
-            }
-            TcpState::Greeting(mut socket) => {
-                read_greeting(&mut socket, deadline).await?;
-                TcpState::Authenticate(socket)
-            }
-            TcpState::Authenticate(mut socket) => {
-                authenticate(&mut socket, authentication).await?;
-                TcpState::Command(socket)
-            }
-            TcpState::Command(mut socket) => {
-                let response = transaction(&mut socket, deadline, request).await?;
-                TcpState::Disconnect { socket, response }
-            }
-            TcpState::Disconnect {
-                mut socket,
-                response,
-            } => {
-                socket
-                    .shutdown()
-                    .await
-                    .map_err(|e| transport_error(e, Transmission::Completed))?;
-                drop(socket);
-                TcpState::Release(response)
-            }
-            TcpState::Release(response) => {
-                tokio::time::sleep(TCP_RELEASE_INTERVAL).await;
-                TcpState::Complete(response)
-            }
-            TcpState::Complete(response) => return Ok(response),
-        };
+    let mut socket = timeout(deadline, TcpStream::connect(address))
+        .await
+        .map_err(|_| Error::Timeout {
+            transmission: Transmission::NotAttempted,
+        })?
+        .map_err(|e| transport_error(e, Transmission::NotAttempted))?;
+    let mut transmission = Transmission::NotAttempted;
+    let result = async {
+        read_greeting(&mut socket, deadline).await?;
+        authenticate(&mut socket, authentication).await?;
+        transmission = Transmission::MayHaveOccurred;
+        let response = transaction(&mut socket, deadline, request).await?;
+        transmission = Transmission::Completed;
+        Ok(response)
     }
+    .await;
+
+    // Half-close our sending side, then consume through peer EOF. Dropping
+    // immediately after shutdown does not establish that the peer closed.
+    // Error paths also drain outstanding replies before releasing the socket.
+    let closed = close_session(&mut socket, transmission).await;
+    drop(socket);
+    tokio::time::sleep(TCP_RELEASE_INTERVAL).await;
+    let trailing = closed?;
+    if result.is_ok() && trailing {
+        return Err(malformed(
+            "unexpected bytes after complete command response",
+        ));
+    }
+    result
+}
+
+async fn close_session(socket: &mut TcpStream, transmission: Transmission) -> Result<bool> {
+    timeout(TCP_CLOSE_DEADLINE, async {
+        socket
+            .shutdown()
+            .await
+            .map_err(|e| transport_error(e, transmission))?;
+        let mut buffer = [0; 256];
+        let mut trailing = false;
+        loop {
+            let count = socket
+                .read(&mut buffer)
+                .await
+                .map_err(|e| transport_error(e, transmission))?;
+            if count == 0 {
+                return Ok(trailing);
+            }
+            trailing = true;
+        }
+    })
+    .await
+    .map_err(|_| Error::Timeout { transmission })?
 }
 
 async fn read_greeting(socket: &mut TcpStream, deadline: Duration) -> Result<()> {
@@ -161,6 +162,98 @@ pub(super) fn malformed(reason: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn success_and_bad_ack_wait_for_peer_close(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        for bad_ack in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let address = listener.local_addr()?;
+            let client = tokio::spawn(async move {
+                tcp_exchange(
+                    address,
+                    &Authentication::none(),
+                    Duration::from_secs(2),
+                    &Request::Power,
+                )
+                .await
+            });
+            let (mut peer, _) = listener.accept().await?;
+            peer.write_all(b"PJ_OK").await?;
+            let mut auth = [0; 5];
+            peer.read_exact(&mut auth).await?;
+            assert_eq!(&auth, b"PJREQ");
+            peer.write_all(b"PJACK").await?;
+            let mut command = [0; 6];
+            peer.read_exact(&mut command).await?;
+            assert_eq!(&command, b"?\x89\x01PW\n");
+            if bad_ack {
+                peer.write_all(b"\x06\x89\x01XX\n@\x89\x01PW1\n").await?;
+            } else {
+                peer.write_all(b"\x06\x89\x01PW\n@\x89\x01PW1\n").await?;
+            }
+            let mut byte = [0];
+            assert_eq!(peer.read(&mut byte).await?, 0);
+            // Keep the peer's sending half open beyond the old 750ms sleep.
+            tokio::time::sleep(Duration::from_millis(850)).await;
+            assert!(!client.is_finished(), "returned before peer EOF");
+            peer.shutdown().await?;
+            let result = client.await?;
+            if bad_ack {
+                assert!(matches!(result, Err(Error::MalformedResponse { .. })));
+            } else {
+                assert_eq!(result?, b"1");
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn missing_peer_close_is_a_timeout() -> std::result::Result<(), Box<dyn std::error::Error>>
+    {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let mut client = TcpStream::connect(address).await?;
+        let (mut peer, _) = listener.accept().await?;
+        let closing =
+            tokio::spawn(async move { close_session(&mut client, Transmission::Completed).await });
+        let mut byte = [0];
+        assert_eq!(peer.read(&mut byte).await?, 0);
+        tokio::time::advance(TCP_CLOSE_DEADLINE + Duration::from_millis(1)).await;
+        assert!(matches!(
+            closing.await?,
+            Err(Error::Timeout {
+                transmission: Transmission::Completed
+            })
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancellation_releases_local_socket(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let client = tokio::spawn(async move {
+            tcp_exchange(
+                address,
+                &Authentication::none(),
+                Duration::from_secs(2),
+                &Request::Power,
+            )
+            .await
+        });
+        let (mut peer, _) = listener.accept().await?;
+        // Cancel while awaiting the greeting: no detached task keeps the socket.
+        client.abort();
+        assert!(client.await.is_err());
+        let mut byte = [0];
+        assert_eq!(
+            timeout(Duration::from_secs(1), peer.read(&mut byte)).await??,
+            0
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn password_handshake_is_explicit_and_rejection_is_final() -> Result<()> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

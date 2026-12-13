@@ -354,6 +354,8 @@ async fn binary_gamma_preserves_newlines_and_requires_second_ack() -> TestResult
         socket.write_all(b"\x06\x89\x01GG\n").await?;
         fragmented(&mut socket, &expected).await?;
         eof(&mut socket).await?;
+        socket.shutdown().await?;
+        drop(socket);
         let (mut socket, _) = listener.accept().await?;
         handshake(&mut socket).await?;
         socket.read_exact(&mut command).await?;
